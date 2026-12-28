@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal concentric wave ring inspired by My Wave -->
+    <path
+        android:pathData="M54,30 A24,24 0 1,1 53.99,30"
+        android:strokeWidth="4"
+        android:strokeColor="#EDEDED"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M54,41 A13,13 0 1,1 53.99,41"
+        android:strokeWidth="3.5"
+        android:strokeColor="#A1A1A6"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M54,48 A6,6 0 1,1 53.99,48"
+        android:fillColor="#E05A2B" />
+</vector>
