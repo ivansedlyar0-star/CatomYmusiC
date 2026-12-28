@@ -47,6 +47,7 @@ fun VinylDisc(
     track: Track?,
     isPlaying: Boolean,
     haptics: HapticsEngine,
+    onCenterTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val p = LocalCatomPalette.current
@@ -83,19 +84,35 @@ fun VinylDisc(
         modifier = modifier
             .aspectRatio(1f)
             .padding(6.dp)
-            .pointerInput(Unit) {
+            .pointerInput(onCenterTap) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val cx = size.width / 2f
                     val cy = size.height / 2f
-                    var lastAngle = atan2(down.position.y - cy, down.position.x - cx)
-                    var lastTime = System.nanoTime()
+                    val downDx = down.position.x - cx
+                    val downDy = down.position.y - cy
+                    val downDist = kotlin.math.hypot(downDx, downDy)
+                    val labelRadius = minOf(size.width, size.height) * 0.34f
+                    val downInCenter = downDist <= labelRadius
+                    val downTimeNs = System.nanoTime()
+                    var prevPos = down.position
+                    var totalMovePx = 0f
+
+                    var lastAngle = atan2(downDy, downDx)
+                    var lastTime = downTimeNs
                     isDragging = true
                     accumulatedTickDeg = 0f
 
                     do {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val stepDist = kotlin.math.hypot(
+                            change.position.x - prevPos.x,
+                            change.position.y - prevPos.y
+                        )
+                        totalMovePx += stepDist
+                        prevPos = change.position
+
                         val angle = atan2(change.position.y - cy, change.position.x - cx)
                         var deltaRad = angle - lastAngle
                         while (deltaRad > PI) deltaRad -= (2.0 * PI).toFloat()
@@ -104,7 +121,7 @@ fun VinylDisc(
                         val now = System.nanoTime()
                         val dt = ((now - lastTime) / 1_000_000_000f).coerceAtLeast(0.004f)
 
-                        if (abs(deltaDeg) > 0.2f) {
+                        if (abs(deltaDeg) > 0.2f && totalMovePx > 6f) {
                             change.consume()
                             rotationDeg = (rotationDeg + deltaDeg) % 360f
                             angularVelocity = (deltaDeg / dt).coerceIn(-720f, 720f)
@@ -119,6 +136,11 @@ fun VinylDisc(
                     } while (event.changes.any { it.pressed })
 
                     isDragging = false
+                    val elapsedMs = (System.nanoTime() - downTimeNs) / 1_000_000L
+                    if (downInCenter && totalMovePx < 18f && elapsedMs < 350L && onCenterTap != null) {
+                        haptics.softTap(view)
+                        onCenterTap()
+                    }
                 }
             },
         contentAlignment = Alignment.Center

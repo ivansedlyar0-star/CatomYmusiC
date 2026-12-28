@@ -4,7 +4,7 @@
   <p><b>Минималистичный Android-клиент для Яндекс Музыки — без лишнего шума, лент и рекомендательного мусора.</b></p>
 
   <p>
-    <img src="https://img.shields.io/badge/release-v1.0.0-89A2F8?style=flat-square" alt="Release v1.0.0" />
+    <img src="https://img.shields.io/badge/release-v1.1.0-89A2F8?style=flat-square" alt="Release v1.1.0" />
     <img src="https://img.shields.io/badge/APK-3.5%20MB-2ea44f?style=flat-square" alt="APK 3.5 MB" />
     <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?style=flat-square" alt="Android 8.0+" />
     <img src="https://img.shields.io/badge/Kotlin%20%2B%20Compose-Material3%20%2F%20Media3-7F52FF?style=flat-square" alt="Kotlin and Compose" />
@@ -13,7 +13,7 @@
 
   <p>
     <a href="https://github.com/ivansedlyar0-star/CatomYmusiC/raw/main/releases/CatomYmusiC.apk">
-      <img src="https://img.shields.io/badge/Скачать-CatomYmusiC.apk%20(v1.0.0)-89A2F8?style=for-the-badge&logo=android&logoColor=white" alt="Скачать CatomYmusiC.apk" />
+      <img src="https://img.shields.io/badge/Скачать-CatomYmusiC.apk%20(v1.1.0)-89A2F8?style=for-the-badge&logo=android&logoColor=white" alt="Скачать CatomYmusiC.apk" />
     </a>
   </p>
 </div>
@@ -112,13 +112,13 @@
 
 ## Установка и проверка файла
 
-1. Скачайте подписанный релизный APK: [**`releases/CatomYmusiC.apk`**](https://github.com/ivansedlyar0-star/CatomYmusiC/raw/main/releases/CatomYmusiC.apk) (`v1.0.0`, **`3.5 МБ`**).
+1. Скачайте подписанный релизный APK: [**`releases/CatomYmusiC.apk`**](https://github.com/ivansedlyar0-star/CatomYmusiC/raw/main/releases/CatomYmusiC.apk) (`v1.1.0`, **`3.5 МБ`**).
 2. Разрешите установку из неизвестных источников и установите файл.
 3. Войдите в свой аккаунт Яндекс Музыки (с активной подпиской Яндекс Плюс).
 
 **SHA-256 (`CatomYmusiC.apk`):**
 ```text
-578e090416e8f36f471c2227eebc1eef60287be7547d3fc8032836acfa07984f
+f5d6707e7cc274311679acc3638f75de4e64d84c55cc1aa1c5f5ffecf00d5bde
 ```
 
 ### Совместимость (включая Huawei)

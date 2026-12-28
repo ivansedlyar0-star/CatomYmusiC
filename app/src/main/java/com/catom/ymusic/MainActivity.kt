@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +19,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -27,13 +29,17 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -42,13 +48,18 @@ import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.catom.ymusic.data.api.ThemeMode
+import com.catom.ymusic.ui.DetailRoute
 import com.catom.ymusic.ui.MainViewModel
 import com.catom.ymusic.ui.components.AmbientBackdrop
 import com.catom.ymusic.ui.components.BottomDock
 import com.catom.ymusic.ui.components.DynamicWaveIsland
 import com.catom.ymusic.ui.components.MainTab
+import com.catom.ymusic.ui.icons.CatomIcons
+import com.catom.ymusic.ui.screens.AlbumDetailScreen
+import com.catom.ymusic.ui.screens.ArtistDetailScreen
 import com.catom.ymusic.ui.screens.AuthScreen
 import com.catom.ymusic.ui.screens.FavoritesScreen
+import com.catom.ymusic.ui.screens.SearchScreen
 import com.catom.ymusic.ui.screens.SettingsScreen
 import com.catom.ymusic.ui.screens.WaveScreen
 import com.catom.ymusic.ui.theme.CatomEase
@@ -230,7 +241,10 @@ class MainActivity : ComponentActivity() {
                                         onToggleLike = vm::toggleCurrentLike,
                                         onDislike = vm::dislikeCurrentTrack,
                                         onToggleShuffle = vm::toggleShuffle,
-                                        onOpenAuth = vm::openAuth
+                                        onOpenAuth = vm::openAuth,
+                                        onTrackTitleClick = vm::openCurrentTrackAlbum,
+                                        onArtistClick = vm::openCurrentTrackArtist,
+                                        onLoadLyrics = vm::loadTrackLyrics
                                     )
 
                                     MainTab.SETTINGS -> SettingsScreen(
@@ -313,6 +327,178 @@ class MainActivity : ComponentActivity() {
                                         )
                                     )
                             )
+                        }
+
+                        // Back navigation for expanded island, detail screens, and global search
+                        BackHandler(
+                            enabled = ui.islandExpanded || ui.detailStack.isNotEmpty() || ui.isSearchOpen
+                        ) {
+                            vm.handleBack()
+                        }
+
+                        // Compute collapsed Dynamic Island center Y so the search icon aligns on the exact same row
+                        val islandCollapsedH = settings.islandHeightDp.dp
+                        val islandBaseTop = if (settings.islandAutoCutout) {
+                            (cutoutCenterYDp - islandCollapsedH / 2f).coerceAtLeast(1.dp)
+                        } else {
+                            (cutoutBottomDp + 2.dp)
+                        }
+                        val islandCollapsedTop = (islandBaseTop + settings.islandOffsetYDp.dp).coerceAtLeast(0.dp)
+                        val searchBtnSize = 36.dp
+                        val searchBtnTop = (islandCollapsedTop + islandCollapsedH / 2f - searchBtnSize / 2f)
+                            .coerceAtLeast(4.dp)
+
+                        // Top-right magnifying glass button on the center (WAVE) screen at the level of the Dynamic Island
+                        AnimatedVisibility(
+                            visible = ui.selectedTab == MainTab.WAVE &&
+                                !ui.islandExpanded &&
+                                !ui.isSearchOpen &&
+                                ui.detailStack.isEmpty(),
+                            enter = fadeIn(tween(180, easing = CatomEase)),
+                            exit = fadeOut(tween(120)),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = searchBtnTop, end = 16.dp)
+                                .zIndex(105f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(searchBtnSize)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (p.isDark) androidx.compose.ui.graphics.Color(0x9915161A)
+                                        else androidx.compose.ui.graphics.Color(0xCCFFFFFF)
+                                    )
+                                    .border(1.dp, p.hairline, CircleShape)
+                                    .clickable {
+                                        vm.haptics.softTap(hostView)
+                                        vm.openSearch()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = CatomIcons.Search,
+                                    contentDescription = "Поиск по Яндекс Музыке",
+                                    tint = p.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        val likedIdsSet = remember(ui.likedTracks) {
+                            ui.likedTracks.map { it.id }.toSet()
+                        }
+
+                        // Global Search overlay
+                        AnimatedVisibility(
+                            visible = ui.isSearchOpen,
+                            enter = fadeIn(tween(180, easing = CatomEase)),
+                            exit = fadeOut(tween(140)),
+                            modifier = Modifier.zIndex(95f)
+                        ) {
+                            SearchScreen(
+                                likedIds = likedIdsSet,
+                                cachedIds = cachedIds,
+                                downloadingIds = ui.downloadingIds,
+                                currentTrackId = playback.currentTrack?.id,
+                                haptics = vm.haptics,
+                                onSearch = vm::searchGlobal,
+                                onClose = vm::closeSearch,
+                                onPlayTracks = { tracks, idx, title ->
+                                    vm.playFromList(
+                                        tracks = tracks,
+                                        index = idx,
+                                        sourceTitle = title,
+                                        sourceOptionId = "search:$title"
+                                    )
+                                },
+                                onOpenArtist = vm::openArtist,
+                                onOpenAlbum = vm::openAlbum,
+                                onToggleLike = vm::toggleLike,
+                                onDownloadTrack = vm::downloadTrack,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding()
+                                    .padding(
+                                        top = if (settings.hideStatusBar) {
+                                            (cutoutBottomDp.takeIf { it > 0.dp } ?: 27.dp) + 8.dp
+                                        } else {
+                                            6.dp
+                                        }
+                                    )
+                            )
+                        }
+
+                        // Artist / Album detail overlay stack
+                        val activeDetail = ui.detailStack.lastOrNull()
+                        AnimatedVisibility(
+                            visible = activeDetail != null,
+                            enter = fadeIn(tween(180, easing = CatomEase)),
+                            exit = fadeOut(tween(140)),
+                            modifier = Modifier.zIndex(100f)
+                        ) {
+                            val detailModifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .padding(
+                                    top = if (settings.hideStatusBar) {
+                                        (cutoutBottomDp.takeIf { it > 0.dp } ?: 27.dp) + 8.dp
+                                    } else {
+                                        6.dp
+                                    }
+                                )
+                            when (activeDetail) {
+                                is DetailRoute.Artist -> ArtistDetailScreen(
+                                    artistId = activeDetail.artistId,
+                                    initialName = activeDetail.name,
+                                    likedIds = likedIdsSet,
+                                    cachedIds = cachedIds,
+                                    downloadingIds = ui.downloadingIds,
+                                    currentTrackId = playback.currentTrack?.id,
+                                    haptics = vm.haptics,
+                                    onLoadArtist = vm::loadArtistPage,
+                                    onBack = vm::popDetail,
+                                    onPlayTracks = { tracks, idx, title ->
+                                        vm.playFromList(
+                                            tracks = tracks,
+                                            index = idx,
+                                            sourceTitle = title,
+                                            sourceOptionId = "artist:${activeDetail.artistId}"
+                                        )
+                                    },
+                                    onOpenAlbum = vm::openAlbum,
+                                    onOpenArtist = vm::openArtist,
+                                    onToggleLike = vm::toggleLike,
+                                    onDownloadTrack = vm::downloadTrack,
+                                    modifier = detailModifier
+                                )
+                                is DetailRoute.Album -> AlbumDetailScreen(
+                                    albumId = activeDetail.albumId,
+                                    initialTitle = activeDetail.title,
+                                    likedIds = likedIdsSet,
+                                    cachedIds = cachedIds,
+                                    downloadingIds = ui.downloadingIds,
+                                    currentTrackId = playback.currentTrack?.id,
+                                    haptics = vm.haptics,
+                                    onLoadAlbum = vm::loadAlbumPage,
+                                    onBack = vm::popDetail,
+                                    onPlayTracks = { tracks, idx, title ->
+                                        vm.playFromList(
+                                            tracks = tracks,
+                                            index = idx,
+                                            sourceTitle = title,
+                                            sourceOptionId = "album:${activeDetail.albumId}"
+                                        )
+                                    },
+                                    onOpenArtist = vm::openArtist,
+                                    onToggleLike = vm::toggleLike,
+                                    onDownloadTrack = vm::downloadTrack,
+                                    modifier = detailModifier
+                                )
+                                null -> Unit
+                            }
                         }
 
                         // Scrim overlay when Dynamic Island is expanded (tap outside cancels without switching wave)

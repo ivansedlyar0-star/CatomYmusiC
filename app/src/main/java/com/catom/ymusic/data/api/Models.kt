@@ -356,6 +356,8 @@ data class Track(
     val version: String = "",
     val albumTitle: String = "",
     val albumId: String? = null,
+    val primaryArtistId: Long? = null,
+    val trackType: String = "music",
     val genre: String = "",
     val durationMs: Long = 0L,
     val coverUri: String? = null,
@@ -442,6 +444,7 @@ data class TrackDto(
     val id: String,
     val title: String? = null,
     val version: String? = null,
+    val type: String? = null,
     val artists: List<ArtistDto> = emptyList(),
     val albums: List<AlbumDto> = emptyList(),
     val durationMs: Long? = null,
@@ -461,7 +464,11 @@ data class AlbumDto(
     val id: Long = 0,
     val title: String = "",
     val coverUri: String? = null,
-    val genre: String? = null
+    val genre: String? = null,
+    val metaType: String? = null,
+    val year: Int? = null,
+    val trackCount: Int? = null,
+    val artists: List<ArtistDto> = emptyList()
 )
 
 @Serializable
@@ -545,12 +552,154 @@ data class RotorSessionFeedbackBody(
 
 @Serializable
 data class SearchResultDto(
-    val tracks: SearchTracksBlockDto? = null
+    val tracks: SearchTracksBlockDto? = null,
+    val artists: SearchArtistsBlockDto? = null,
+    val albums: SearchAlbumsBlockDto? = null
 )
 
 @Serializable
 data class SearchTracksBlockDto(
     val results: List<TrackDto> = emptyList()
+)
+
+@Serializable
+data class SearchArtistsBlockDto(
+    val results: List<ArtistFullDto> = emptyList()
+)
+
+@Serializable
+data class SearchAlbumsBlockDto(
+    val results: List<AlbumDto> = emptyList()
+)
+
+@Serializable
+data class CoverDto(
+    val uri: String? = null,
+    val prefix: String? = null,
+    val type: String? = null
+)
+
+@Serializable
+data class ArtistCountsDto(
+    val tracks: Int = 0,
+    val directAlbums: Int = 0,
+    val alsoAlbums: Int = 0
+)
+
+@Serializable
+data class ArtistFullDto(
+    val id: Long = 0,
+    val name: String = "",
+    val cover: CoverDto? = null,
+    val ogImage: String? = null,
+    val genres: List<String> = emptyList(),
+    val counts: ArtistCountsDto? = null,
+    val likesCount: Long? = null
+)
+
+@Serializable
+data class ArtistBriefInfoDto(
+    val artist: ArtistFullDto? = null,
+    val popularTracks: List<TrackDto> = emptyList(),
+    val albums: List<AlbumDto> = emptyList(),
+    val alsoAlbums: List<AlbumDto> = emptyList(),
+    val similarArtists: List<ArtistFullDto> = emptyList()
+)
+
+@Serializable
+data class AlbumWithTracksDto(
+    val id: Long = 0,
+    val title: String = "",
+    val coverUri: String? = null,
+    val genre: String? = null,
+    val metaType: String? = null,
+    val year: Int? = null,
+    val trackCount: Int? = null,
+    val artists: List<ArtistDto> = emptyList(),
+    val volumes: List<List<TrackDto>> = emptyList()
+)
+
+// Domain models for Search, Artist & Album screens
+data class ArtistSummary(
+    val id: Long,
+    val name: String,
+    val coverUri: String? = null,
+    val genres: List<String> = emptyList(),
+    val trackCount: Int = 0,
+    val albumCount: Int = 0,
+    val likesCount: Long = 0L
+) {
+    fun coverUrl(size: Int = 400): String? {
+        val raw = coverUri ?: return null
+        if (raw.startsWith("http")) return raw.replace("%%", "${size}x${size}")
+        return "https://${raw.replace("%%", "${size}x${size}")}"
+    }
+}
+
+data class AlbumSummary(
+    val id: Long,
+    val title: String,
+    val artist: String = "",
+    val primaryArtistId: Long? = null,
+    val coverUri: String? = null,
+    val genre: String = "",
+    val year: Int? = null,
+    val trackCount: Int = 0
+) {
+    fun coverUrl(size: Int = 400): String? {
+        val raw = coverUri ?: return null
+        if (raw.startsWith("http")) return raw.replace("%%", "${size}x${size}")
+        return "https://${raw.replace("%%", "${size}x${size}")}"
+    }
+}
+
+data class ArtistPageData(
+    val artist: ArtistSummary,
+    val popularTracks: List<Track> = emptyList(),
+    val albums: List<AlbumSummary> = emptyList(),
+    val similarArtists: List<ArtistSummary> = emptyList()
+)
+
+data class AlbumPageData(
+    val album: AlbumSummary,
+    val tracks: List<Track> = emptyList()
+)
+
+data class GlobalSearchResults(
+    val tracks: List<Track> = emptyList(),
+    val artists: List<ArtistSummary> = emptyList(),
+    val albums: List<AlbumSummary> = emptyList()
+) {
+    val isEmpty: Boolean
+        get() = tracks.isEmpty() && artists.isEmpty() && albums.isEmpty()
+}
+
+@Serializable
+data class LyricsResultDto(
+    val downloadUrl: String? = null,
+    val lyricId: Long? = null,
+    val hasRights: Boolean = true,
+    val textLanguage: String? = null
+)
+
+@Serializable
+data class TrackSupplementDto(
+    val lyrics: SupplementLyricsDto? = null
+)
+
+@Serializable
+data class SupplementLyricsDto(
+    val fullLyrics: String? = null
+)
+
+data class LyricLine(
+    val timeMs: Long? = null,
+    val text: String
+)
+
+data class TrackLyrics(
+    val lines: List<LyricLine> = emptyList(),
+    val isSynced: Boolean = false
 )
 
 @Serializable

@@ -89,7 +89,7 @@ class YandexMusicApi(
             val tracksRaw = executeString(baseRequest("/tracks").post(form).build())
             val tracksEnv = json.decodeFromString<ApiEnvelope<List<TrackDto>>>(tracksRaw)
             tracksEnv.result.orEmpty()
-                .filter { it.available }
+                .filter { it.available && !isNonMusic(it) }
                 .map { dto -> dto.toDomain(liked = true) }
                 .let { allTracks.addAll(it) }
         }
@@ -258,7 +258,9 @@ class YandexMusicApi(
                     val env = json.decodeFromString<ApiEnvelope<RotorSessionResultDto>>(raw)
                     val result = env.result ?: throw IOException(env.error?.message ?: "Empty session tracks")
                     lastBatchId = result.batchId
-                    result.sequence.mapNotNull { item -> item.track?.takeIf { it.available }?.toDomain(liked = item.liked) }
+                    result.sequence.mapNotNull { item ->
+                        item.track?.takeIf { it.available && !isNonMusic(it) }?.toDomain(liked = item.liked)
+                    }
                 }
                 res.onSuccess { list ->
                     rawPool.addAll(list)
@@ -314,7 +316,7 @@ class YandexMusicApi(
         val env = json.decodeFromString<ApiEnvelope<RotorSessionResultDto>>(raw)
         val session = env.result ?: throw IOException(env.error?.message ?: "Empty session")
         val tracks = session.sequence
-            .mapNotNull { item -> item.track?.takeIf { it.available }?.toDomain(liked = item.liked) }
+            .mapNotNull { item -> item.track?.takeIf { it.available && !isNonMusic(it) }?.toDomain(liked = item.liked) }
         return WaveBatch(tracks = tracks, batchId = session.batchId, radioSessionId = session.radioSessionId)
     }
 
@@ -326,7 +328,7 @@ class YandexMusicApi(
             val raw = executeString(baseRequest("/rotor/session/$radioSessionId/tracks").post(body).build())
             val env = json.decodeFromString<ApiEnvelope<RotorSessionResultDto>>(raw)
             env.result?.sequence.orEmpty()
-                .mapNotNull { item -> item.track?.takeIf { it.available }?.toDomain(liked = item.liked) }
+                .mapNotNull { item -> item.track?.takeIf { it.available && !isNonMusic(it) }?.toDomain(liked = item.liked) }
         }.getOrDefault(emptyList())
 
     /**
@@ -370,7 +372,7 @@ class YandexMusicApi(
                 val env = json.decodeFromString<ApiEnvelope<RotorSessionResultDto>>(raw)
                 val session = env.result ?: throw IOException(env.error?.message ?: "Empty custom session")
                 val tracks = session.sequence
-                    .mapNotNull { item -> item.track?.takeIf { it.available }?.toDomain(liked = item.liked) }
+                    .mapNotNull { item -> item.track?.takeIf { it.available && !isNonMusic(it) }?.toDomain(liked = item.liked) }
                 WaveBatch(tracks, session.batchId, session.radioSessionId)
             }
             res.onSuccess { batch ->
@@ -449,7 +451,7 @@ class YandexMusicApi(
         val env = json.decodeFromString<ApiEnvelope<RotorTracksResultDto>>(raw)
         val result = env.result ?: throw IOException(env.error?.message ?: "Empty wave response")
         val tracks = result.sequence
-            .mapNotNull { item -> item.track?.takeIf { it.available }?.toDomain(liked = item.liked) }
+            .mapNotNull { item -> item.track?.takeIf { it.available && !isNonMusic(it) }?.toDomain(liked = item.liked) }
         return tracks to result.batchId
     }
 
@@ -501,8 +503,192 @@ class YandexMusicApi(
         )
         val env = json.decodeFromString<ApiEnvelope<SearchResultDto>>(raw)
         return env.result?.tracks?.results.orEmpty()
-            .filter { it.available }
+            .filter { it.available && !isNonMusic(it) }
             .map { it.toDomain(liked = false) }
+    }
+
+    suspend fun searchAll(query: String, page: Int = 0): GlobalSearchResults {
+        val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val raw = executeString(
+            baseRequest("/search?text=$encoded&type=all&page=$page").get().build()
+        )
+        val env = json.decodeFromString<ApiEnvelope<SearchResultDto>>(raw)
+        val res = env.result ?: return GlobalSearchResults()
+        return GlobalSearchResults(
+            tracks = res.tracks?.results.orEmpty()
+                .filter { it.available && !isNonMusic(it) }
+                .map { it.toDomain(liked = false) },
+            artists = res.artists?.results.orEmpty()
+                .filter { it.id > 0L && it.name.isNotBlank() }
+                .map { it.toSummary() },
+            albums = res.albums?.results.orEmpty()
+                .filter { it.id > 0L && it.title.isNotBlank() && !isNonMusicAlbum(it) }
+                .map { it.toSummary() }
+        )
+    }
+
+    suspend fun getArtistBriefInfo(artistId: Long): ArtistPageData {
+        val raw = executeString(
+            baseRequest("/artists/$artistId/brief-info?popular-tracks-count=20&albums-count=20").get().build()
+        )
+        val env = json.decodeFromString<ApiEnvelope<ArtistBriefInfoDto>>(raw)
+        val result = env.result ?: throw IOException(env.error?.message ?: "Артист не найден")
+        val artistDto = result.artist ?: throw IOException("Нет данных об артисте")
+        val popular = result.popularTracks
+            .filter { it.available && !isNonMusic(it) }
+            .map { it.toDomain(liked = false) }
+        val albums = result.albums
+            .filter { it.id > 0L && it.title.isNotBlank() && !isNonMusicAlbum(it) }
+            .map { it.toSummary(fallbackArtist = artistDto.name, fallbackArtistId = artistDto.id) }
+        val similar = result.similarArtists
+            .filter { it.id > 0L && it.name.isNotBlank() }
+            .map { it.toSummary() }
+        return ArtistPageData(
+            artist = artistDto.toSummary(),
+            popularTracks = popular,
+            albums = albums,
+            similarArtists = similar
+        )
+    }
+
+    suspend fun getAlbumWithTracks(albumId: Long): AlbumPageData {
+        val raw = executeString(
+            baseRequest("/albums/$albumId/with-tracks").get().build()
+        )
+        val env = json.decodeFromString<ApiEnvelope<AlbumWithTracksDto>>(raw)
+        val dto = env.result ?: throw IOException(env.error?.message ?: "Альбом не найден")
+        val artistText = dto.artists.joinToString(", ") { it.name }.ifBlank { "Неизвестный исполнитель" }
+        val primaryArtistId = dto.artists.firstOrNull { it.id > 0L }?.id
+        val albumSummary = AlbumSummary(
+            id = dto.id,
+            title = dto.title.ifBlank { "Без названия" },
+            artist = artistText,
+            primaryArtistId = primaryArtistId,
+            coverUri = dto.coverUri,
+            genre = dto.genre.orEmpty(),
+            year = dto.year,
+            trackCount = dto.trackCount ?: dto.volumes.sumOf { it.size }
+        )
+        val tracks = dto.volumes.flatten()
+            .filter { it.available }
+            .map { t ->
+                val domain = t.toDomain(liked = false)
+                domain.copy(
+                    albumTitle = domain.albumTitle.ifBlank { albumSummary.title },
+                    albumId = domain.albumId ?: albumSummary.id.toString(),
+                    primaryArtistId = domain.primaryArtistId ?: primaryArtistId,
+                    genre = domain.genre.ifBlank { albumSummary.genre },
+                    coverUri = domain.coverUri ?: albumSummary.coverUri
+                )
+            }
+        return AlbumPageData(album = albumSummary, tracks = tracks)
+    }
+
+    /**
+     * Fetches synchronized LRC lyrics (or plain TEXT fallback) for a track.
+     */
+    suspend fun getTrackLyrics(trackId: String): TrackLyrics {
+        // 1. Try synced LRC
+        val lrcRaw = fetchLyricsByFormat(trackId, "LRC")
+        if (!lrcRaw.isNullOrBlank()) {
+            val parsed = parseLrc(lrcRaw)
+            if (parsed.lines.isNotEmpty()) return parsed
+        }
+        // 2. Fallback to plain TEXT
+        val textRaw = fetchLyricsByFormat(trackId, "TEXT")
+        if (!textRaw.isNullOrBlank()) {
+            val plainLines = textRaw.lines()
+                .map { it.trim() }
+                .dropWhile { it.isBlank() }
+                .dropLastWhile { it.isBlank() }
+                .map { LyricLine(timeMs = null, text = it) }
+            if (plainLines.isNotEmpty()) {
+                return TrackLyrics(lines = plainLines, isSynced = false)
+            }
+        }
+        // 3. Fallback to /tracks/{id}/supplement
+        val supp = runCatching {
+            val raw = executeString(baseRequest("/tracks/$trackId/supplement").get().build())
+            val env = json.decodeFromString<ApiEnvelope<TrackSupplementDto>>(raw)
+            env.result?.lyrics?.fullLyrics
+        }.getOrNull()
+        if (!supp.isNullOrBlank()) {
+            val plainLines = supp.lines()
+                .map { it.trim() }
+                .dropWhile { it.isBlank() }
+                .dropLastWhile { it.isBlank() }
+                .map { LyricLine(timeMs = null, text = it) }
+            if (plainLines.isNotEmpty()) {
+                return TrackLyrics(lines = plainLines, isSynced = false)
+            }
+        }
+        return TrackLyrics()
+    }
+
+    private suspend fun fetchLyricsByFormat(trackId: String, format: String): String? = runCatching {
+        val ts = (System.currentTimeMillis() / 1000L).toString()
+        val sign = hmacSha256Base64("$trackId$ts", LYRICS_SECRET)
+        val encodedSign = java.net.URLEncoder.encode(sign, "UTF-8")
+        val path = "/tracks/$trackId/lyrics?format=$format&timeStamp=$ts&sign=$encodedSign"
+        val raw = executeString(baseRequest(path).get().build())
+        val env = json.decodeFromString<ApiEnvelope<LyricsResultDto>>(raw)
+        val url = env.result?.downloadUrl?.takeIf { it.isNotBlank() } ?: return@runCatching null
+        executeString(
+            Request.Builder()
+                .url(url)
+                .header("Accept", "text/plain")
+                .header("X-Yandex-Music-Client", CLIENT_HEADER)
+                .get()
+                .build()
+        )
+    }.getOrNull()
+
+    private fun hmacSha256Base64(message: String, secret: String): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        val digest = mac.doFinal(message.toByteArray(Charsets.UTF_8))
+        return android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+    }
+
+    private fun parseLrc(raw: String): TrackLyrics {
+        val regex = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+        val lines = ArrayList<LyricLine>()
+        var hasTimestamp = false
+        for (rawLine in raw.lines()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            val matches = regex.findAll(trimmed).toList()
+            if (matches.isEmpty()) {
+                // Skip metadata tags like [ar:...], [ti:...]
+                if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+                    lines.add(LyricLine(timeMs = null, text = trimmed))
+                }
+                continue
+            }
+            val lyricText = trimmed.replace(regex, "").trim()
+            if (lyricText.isEmpty()) continue
+            hasTimestamp = true
+            for (m in matches) {
+                val min = m.groupValues[1].toLongOrNull() ?: 0L
+                val sec = m.groupValues[2].toLongOrNull() ?: 0L
+                val fracStr = m.groupValues[3]
+                val ms = when (fracStr.length) {
+                    1 -> (fracStr.toLongOrNull() ?: 0L) * 100L
+                    2 -> (fracStr.toLongOrNull() ?: 0L) * 10L
+                    3 -> fracStr.toLongOrNull() ?: 0L
+                    else -> 0L
+                }
+                lines.add(LyricLine(timeMs = min * 60_000L + sec * 1_000L + ms, text = lyricText))
+            }
+        }
+        return if (hasTimestamp) {
+            TrackLyrics(
+                lines = lines.filter { it.timeMs != null }.sortedBy { it.timeMs ?: 0L },
+                isSynced = true
+            )
+        } else {
+            TrackLyrics(lines = lines, isSynced = false)
+        }
     }
 
     suspend fun getDirectStreamUrl(trackId: String, quality: AudioQuality): String {
@@ -569,13 +755,16 @@ class YandexMusicApi(
     private fun TrackDto.toDomain(liked: Boolean): Track {
         val album = albums.firstOrNull()
         val artistsText = artists.joinToString(", ") { it.name }.ifBlank { "Неизвестный исполнитель" }
+        val primaryArtistId = artists.firstOrNull { it.id > 0L }?.id
         return Track(
             id = id,
             title = title?.takeIf { it.isNotBlank() } ?: "Без названия",
             artist = artistsText,
             version = version.orEmpty(),
             albumTitle = album?.title.orEmpty(),
-            albumId = album?.id?.toString(),
+            albumId = album?.id?.takeIf { it > 0L }?.toString(),
+            primaryArtistId = primaryArtistId,
+            trackType = type?.lowercase()?.ifBlank { "music" } ?: "music",
             genre = album?.genre.orEmpty(),
             durationMs = durationMs ?: 0L,
             coverUri = coverUri ?: album?.coverUri ?: ogImage,
@@ -584,6 +773,30 @@ class YandexMusicApi(
         )
     }
 
+    private fun ArtistFullDto.toSummary(): ArtistSummary = ArtistSummary(
+        id = id,
+        name = name.ifBlank { "Исполнитель" },
+        coverUri = cover?.uri ?: ogImage,
+        genres = genres,
+        trackCount = counts?.tracks ?: 0,
+        albumCount = counts?.directAlbums ?: 0,
+        likesCount = likesCount ?: 0L
+    )
+
+    private fun AlbumDto.toSummary(
+        fallbackArtist: String = "",
+        fallbackArtistId: Long? = null
+    ): AlbumSummary = AlbumSummary(
+        id = id,
+        title = title.ifBlank { "Альбом" },
+        artist = artists.joinToString(", ") { it.name }.ifBlank { fallbackArtist },
+        primaryArtistId = artists.firstOrNull { it.id > 0L }?.id ?: fallbackArtistId,
+        coverUri = coverUri,
+        genre = genre.orEmpty(),
+        year = year,
+        trackCount = trackCount ?: 0
+    )
+
     companion object {
         const val BASE_URL = "https://api.music.yandex.net"
         const val OAUTH_CLIENT_ID = "23cabbbdc6cd418abb4b39c32c41195d"
@@ -591,6 +804,7 @@ class YandexMusicApi(
             "https://oauth.yandex.ru/authorize?response_type=token&client_id=$OAUTH_CLIENT_ID&force_confirm=yes"
         private const val CLIENT_HEADER = "YandexMusicAndroid/24023621"
         private const val SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA"
+        private const val LYRICS_SECRET = "p93jhgh689SBReK6ghtw62"
 
         private val HOLIDAY_TOKENS = listOf(
             "christmas", "xmas", "x-mas", "jingle", "santa", "silent night",
@@ -635,6 +849,46 @@ class YandexMusicApi(
                 "instrumental", "инструментал", "ambient", "lofi", "lo-fi",
                 "beat", "ost", "theme", "piano", "без слов", "минус", "score"
             ).any { lower.contains(it) }
+        }
+
+        private val NON_MUSIC_TYPES = setOf(
+            "audiobook", "podcast", "podcast-episode", "fairy-tale", "lecture",
+            "radio-play", "show", "education", "poetry", "news"
+        )
+        private val NON_MUSIC_META_TYPES = setOf(
+            "audiobook", "podcast", "fairy-tale", "lecture", "show", "education"
+        )
+        private val NON_MUSIC_GENRE_TOKENS = listOf(
+            "audiobook", "podcast", "fairytale", "fairy-tale", "lecture",
+            "nonfiction", "fiction", "аудиокниг", "подкаст", "сказк", "лекци"
+        )
+
+        fun isNonMusicAlbum(album: AlbumDto): Boolean {
+            val meta = album.metaType?.lowercase()?.trim().orEmpty()
+            if (meta.isNotEmpty() && meta in NON_MUSIC_META_TYPES) return true
+            val genre = album.genre?.lowercase()?.trim().orEmpty()
+            if (genre.isNotEmpty() && NON_MUSIC_GENRE_TOKENS.any { genre.contains(it) }) return true
+            return false
+        }
+
+        fun isNonMusic(dto: TrackDto): Boolean {
+            val trackType = dto.type?.lowercase()?.trim().orEmpty()
+            if (trackType.isNotEmpty() && trackType != "music") {
+                if (trackType in NON_MUSIC_TYPES ||
+                    trackType.contains("book") ||
+                    trackType.contains("podcast") ||
+                    trackType.contains("tale") ||
+                    trackType.contains("lecture")
+                ) {
+                    return true
+                }
+            }
+            val album = dto.albums.firstOrNull()
+            if (album != null && isNonMusicAlbum(album)) return true
+            // Safety fallback for untagged long-form audiobooks/podcasts (e.g. 80:44 chapters)
+            val dur = dto.durationMs ?: 0L
+            if (dur >= 30L * 60L * 1000L) return true
+            return false
         }
 
         fun isHolidayTrack(track: Track): Boolean {

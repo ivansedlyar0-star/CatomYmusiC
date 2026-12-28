@@ -6,9 +6,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.catom.ymusic.CatomApp
 import com.catom.ymusic.data.api.AccentPreset
+import com.catom.ymusic.data.api.AlbumPageData
+import com.catom.ymusic.data.api.ArtistPageData
 import com.catom.ymusic.data.api.AudioQuality
 import com.catom.ymusic.data.api.DesignStyle
 import com.catom.ymusic.data.api.FavoritesViewMode
+import com.catom.ymusic.data.api.GlobalSearchResults
 import com.catom.ymusic.data.api.HapticStrength
 import com.catom.ymusic.data.api.ThemeMode
 import com.catom.ymusic.data.api.Track
@@ -31,6 +34,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+sealed interface DetailRoute {
+    data class Artist(val artistId: Long, val name: String = "") : DetailRoute
+    data class Album(val albumId: Long, val title: String = "") : DetailRoute
+}
+
 data class MainUiState(
     val showAuthScreen: Boolean = true,
     val isAuthLoading: Boolean = false,
@@ -38,6 +46,8 @@ data class MainUiState(
     val account: UserAccount? = null,
     val selectedTab: MainTab = MainTab.WAVE,
     val islandExpanded: Boolean = false,
+    val isSearchOpen: Boolean = false,
+    val detailStack: List<DetailRoute> = emptyList(),
     val pendingWaveOptionId: String = "preset:${WavePreset.MY_WAVE.id}",
     val isWaveLoading: Boolean = false,
     val isLikesLoading: Boolean = false,
@@ -64,6 +74,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var bulkDownloadJob: Job? = null
     private val recentWaveIds = ArrayDeque<String>()
     private val moodFetchInFlight = HashSet<TrackMood>()
+    private val lyricsCache = HashMap<String, com.catom.ymusic.data.api.TrackLyrics>()
     private val _ui = MutableStateFlow(MainUiState())
     val ui: StateFlow<MainUiState> = _ui.asStateFlow()
 
@@ -221,6 +232,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             account = null,
             likedTracks = emptyList(),
             islandExpanded = false,
+            isSearchOpen = false,
+            detailStack = emptyList(),
             selectedTab = MainTab.WAVE
         )
     }
@@ -229,7 +242,153 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_ui.value.islandExpanded) {
             setIslandExpanded(false)
         }
-        _ui.value = _ui.value.copy(selectedTab = tab)
+        _ui.value = _ui.value.copy(
+            selectedTab = tab,
+            isSearchOpen = false,
+            detailStack = emptyList()
+        )
+    }
+
+    fun openSearch() {
+        _ui.value = _ui.value.copy(
+            islandExpanded = false,
+            isSearchOpen = true
+        )
+    }
+
+    fun closeSearch() {
+        _ui.value = _ui.value.copy(isSearchOpen = false)
+    }
+
+    fun openArtist(artistId: Long, name: String = "") {
+        if (artistId <= 0L) return
+        val top = _ui.value.detailStack.lastOrNull()
+        if (top is DetailRoute.Artist && top.artistId == artistId) return
+        _ui.value = _ui.value.copy(
+            islandExpanded = false,
+            detailStack = _ui.value.detailStack + DetailRoute.Artist(artistId, name)
+        )
+    }
+
+    fun openAlbum(albumId: Long, title: String = "") {
+        if (albumId <= 0L) return
+        val top = _ui.value.detailStack.lastOrNull()
+        if (top is DetailRoute.Album && top.albumId == albumId) return
+        _ui.value = _ui.value.copy(
+            islandExpanded = false,
+            detailStack = _ui.value.detailStack + DetailRoute.Album(albumId, title)
+        )
+    }
+
+    fun openCurrentTrackAlbum() {
+        val track = playback.value.currentTrack ?: return
+        if (track.source != TrackSource.YANDEX) return
+        val existingAlbumId = track.albumId?.toLongOrNull()
+        if (existingAlbumId != null && existingAlbumId > 0L) {
+            openAlbum(existingAlbumId, track.albumTitle.ifBlank { track.title })
+            return
+        }
+        // Fallback: resolve albumId from track metadata (e.g. offline/cached track)
+        if (app.tokenStorage.getToken().isNullOrBlank()) return
+        viewModelScope.launch {
+            val meta = app.yandexApi.fetchTrackMetadata(listOf(track.id)).firstOrNull()
+            val resolvedAlbum = meta?.albumId?.toLongOrNull()
+            if (resolvedAlbum != null && resolvedAlbum > 0L) {
+                openAlbum(resolvedAlbum, meta.albumTitle.ifBlank { track.title })
+            } else {
+                openCurrentTrackArtist()
+            }
+        }
+    }
+
+    fun openCurrentTrackArtist() {
+        val track = playback.value.currentTrack ?: return
+        if (track.source != TrackSource.YANDEX) return
+        val existingArtistId = track.primaryArtistId
+        if (existingArtistId != null && existingArtistId > 0L) {
+            openArtist(existingArtistId, track.artist.substringBefore(",").trim())
+            return
+        }
+        // Fallback: resolve artistId via search or track metadata (e.g. offline/cached track)
+        if (app.tokenStorage.getToken().isNullOrBlank()) return
+        val primaryName = track.artist.substringBefore(",").trim()
+        viewModelScope.launch {
+            val meta = app.yandexApi.fetchTrackMetadata(listOf(track.id)).firstOrNull()
+            val metaArtistId = meta?.primaryArtistId
+            if (metaArtistId != null && metaArtistId > 0L) {
+                openArtist(metaArtistId, primaryName)
+                return@launch
+            }
+            if (primaryName.isNotBlank()) {
+                val found = runCatching { app.yandexApi.searchAll(primaryName) }.getOrNull()
+                val match = found?.artists?.firstOrNull {
+                    it.name.equals(primaryName, ignoreCase = true)
+                } ?: found?.artists?.firstOrNull()
+                if (match != null) {
+                    openArtist(match.id, match.name)
+                }
+            }
+        }
+    }
+
+    fun popDetail() {
+        val stack = _ui.value.detailStack
+        if (stack.isNotEmpty()) {
+            _ui.value = _ui.value.copy(detailStack = stack.dropLast(1))
+        }
+    }
+
+    fun handleBack(): Boolean {
+        val cur = _ui.value
+        return when {
+            cur.islandExpanded -> {
+                setIslandExpanded(false)
+                true
+            }
+            cur.detailStack.isNotEmpty() -> {
+                popDetail()
+                true
+            }
+            cur.isSearchOpen -> {
+                closeSearch()
+                true
+            }
+            else -> false
+        }
+    }
+
+    suspend fun searchGlobal(query: String): GlobalSearchResults {
+        val clean = query.trim()
+        if (clean.length < 2) return GlobalSearchResults()
+        return if (app.tokenStorage.getToken().isNullOrBlank()) {
+            val matched = SampleCatalog.tracks.filter {
+                it.title.contains(clean, ignoreCase = true) ||
+                    it.artist.contains(clean, ignoreCase = true) ||
+                    it.albumTitle.contains(clean, ignoreCase = true)
+            }
+            GlobalSearchResults(tracks = matched)
+        } else {
+            runCatching { app.yandexApi.searchAll(clean) }.getOrDefault(GlobalSearchResults())
+        }
+    }
+
+    suspend fun loadArtistPage(artistId: Long): Result<ArtistPageData> =
+        runCatching { app.yandexApi.getArtistBriefInfo(artistId) }
+
+    suspend fun loadAlbumPage(albumId: Long): Result<AlbumPageData> =
+        runCatching { app.yandexApi.getAlbumWithTracks(albumId) }
+
+    suspend fun loadTrackLyrics(track: Track): com.catom.ymusic.data.api.TrackLyrics {
+        lyricsCache[track.id]?.let { return it }
+        if (track.source != TrackSource.YANDEX || app.tokenStorage.getToken().isNullOrBlank()) {
+            return com.catom.ymusic.data.api.TrackLyrics()
+        }
+        val fetched = runCatching { app.yandexApi.getTrackLyrics(track.id) }
+            .getOrDefault(com.catom.ymusic.data.api.TrackLyrics())
+        if (fetched.lines.isNotEmpty()) {
+            lyricsCache[track.id] = fetched
+        }
+        return fetched
     }
 
     fun setPendingWave(option: com.catom.ymusic.data.api.WaveOption) {
@@ -674,6 +833,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.value = _ui.value.copy(
             selectedTab = MainTab.WAVE,
             islandExpanded = false,
+            isSearchOpen = false,
+            detailStack = emptyList(),
             pendingWaveOptionId = sourceOptionId
         )
     }

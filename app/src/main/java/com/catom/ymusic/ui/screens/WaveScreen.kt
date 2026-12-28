@@ -20,12 +20,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,12 +45,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.catom.ymusic.data.api.Track
+import com.catom.ymusic.data.api.TrackLyrics
 import com.catom.ymusic.data.api.TrackSource
 import com.catom.ymusic.playback.PlaybackState
 import com.catom.ymusic.ui.components.TrackArtwork
@@ -72,6 +81,9 @@ fun WaveScreen(
     onDislike: () -> Unit,
     onToggleShuffle: () -> Unit,
     onOpenAuth: () -> Unit,
+    onTrackTitleClick: () -> Unit = {},
+    onArtistClick: () -> Unit = {},
+    onLoadLyrics: suspend (Track) -> TrackLyrics = { TrackLyrics() },
     modifier: Modifier = Modifier
 ) {
     val p = LocalCatomPalette.current
@@ -154,60 +166,130 @@ fun WaveScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Cover art OR interactive spinning vinyl disc
-            if (vinylMode) {
-                VinylDisc(
-                    track = track,
-                    isPlaying = playback.isPlaying,
-                    haptics = haptics,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                var swipeAccum by remember { mutableFloatStateOf(0f) }
+            // Cover art OR interactive spinning vinyl disc — flips 180° to reveal synced lyrics!
+            var showLyrics by remember { mutableStateOf(false) }
+            var lyricsLoading by remember { mutableStateOf(false) }
+            var lyricsData by remember { mutableStateOf(TrackLyrics()) }
+            val density = LocalDensity.current
+
+            LaunchedEffect(track?.id, showLyrics) {
+                if (showLyrics && track != null) {
+                    lyricsLoading = true
+                    lyricsData = onLoadLyrics(track)
+                    lyricsLoading = false
+                }
+            }
+
+            val flipAngle by animateFloatAsState(
+                targetValue = if (showLyrics) 180f else 0f,
+                animationSpec = tween(durationMillis = 480, easing = CatomEase),
+                label = "artworkLyricsFlip"
+            )
+            val showBack = flipAngle > 90f
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .graphicsLayer {
+                        rotationY = flipAngle
+                        cameraDistance = 12f * density.density
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                // Front face (cover art or vinyl disc)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .pointerInput(track?.id) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { swipeAccum = 0f },
-                                onHorizontalDrag = { _, delta -> swipeAccum += delta },
-                                onDragEnd = {
-                                    if (swipeAccum < -120f) {
-                                        haptics.revolverTick(view)
-                                        onNext()
-                                    } else if (swipeAccum > 120f) {
-                                        haptics.revolverTick(view)
-                                        onPrevious()
-                                    }
-                                }
-                            )
-                        }
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (showBack) 0f else 1f }
                 ) {
-                    TrackArtwork(
-                        track = track,
-                        cornerRadius = p.artworkRadius,
-                        sizePx = 1000,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (track?.isCached == true) {
+                    if (vinylMode) {
+                        VinylDisc(
+                            track = track,
+                            isPlaying = playback.isPlaying,
+                            haptics = haptics,
+                            onCenterTap = if (track != null && !showBack) {
+                                { showLyrics = true }
+                            } else null,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        var swipeAccum by remember { mutableFloatStateOf(0f) }
                         Box(
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(10.dp)
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xA6000000)),
-                            contentAlignment = Alignment.Center
+                                .fillMaxSize()
+                                .pointerInput(track?.id, showBack) {
+                                    if (showBack) return@pointerInput
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { swipeAccum = 0f },
+                                        onHorizontalDrag = { _, delta -> swipeAccum += delta },
+                                        onDragEnd = {
+                                            if (swipeAccum < -120f) {
+                                                haptics.revolverTick(view)
+                                                onNext()
+                                            } else if (swipeAccum > 120f) {
+                                                haptics.revolverTick(view)
+                                                onPrevious()
+                                            }
+                                        }
+                                    )
+                                }
+                                .clickable(
+                                    enabled = track != null && !showBack,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    haptics.softTap(view)
+                                    showLyrics = true
+                                }
                         ) {
-                            Icon(
-                                imageVector = CatomIcons.Check,
-                                contentDescription = "В кэше",
-                                tint = p.positive,
-                                modifier = Modifier.size(14.dp)
+                            TrackArtwork(
+                                track = track,
+                                cornerRadius = p.artworkRadius,
+                                sizePx = 1000,
+                                modifier = Modifier.fillMaxSize()
                             )
+                            if (track?.isCached == true) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(10.dp)
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xA6000000)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = CatomIcons.Check,
+                                        contentDescription = "В кэше",
+                                        tint = p.positive,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
                         }
                     }
+                }
+
+                // Back face (synced / plain lyrics, counter-rotated 180° so text is readable)
+                if (showBack) {
+                    LyricsBackFace(
+                        lyrics = lyricsData,
+                        isLoading = lyricsLoading,
+                        positionMs = playback.positionMs,
+                        circular = vinylMode,
+                        onSeek = { ms ->
+                            haptics.softTap(view)
+                            onSeek(ms)
+                        },
+                        onFlipBack = {
+                            haptics.softTap(view)
+                            showLyrics = false
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { rotationY = 180f }
+                    )
                 }
             }
 
@@ -231,7 +313,16 @@ fun WaveScreen(
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(
+                                    enabled = track != null && track.source == TrackSource.YANDEX,
+                                    onClick = {
+                                        haptics.softTap(view)
+                                        onTrackTitleClick()
+                                    }
+                                )
                         )
                         if (track != null) {
                             val liked = track.isLiked
@@ -263,7 +354,16 @@ fun WaveScreen(
                         color = p.textSecondary,
                         fontSize = 15.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(
+                                enabled = track != null && track.source == TrackSource.YANDEX,
+                                onClick = {
+                                    haptics.softTap(view)
+                                    onArtistClick()
+                                }
+                            )
                     )
                 }
             }
@@ -496,4 +596,164 @@ fun formatDuration(ms: Long): String {
     val min = totalSec / 60L
     val sec = totalSec % 60L
     return "$min:${sec.toString().padStart(2, '0')}"
+}
+
+@Composable
+private fun LyricsBackFace(
+    lyrics: TrackLyrics,
+    isLoading: Boolean,
+    positionMs: Long,
+    circular: Boolean,
+    onSeek: (Long) -> Unit,
+    onFlipBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val p = LocalCatomPalette.current
+    val shape = if (circular) CircleShape else RoundedCornerShape(p.artworkRadius)
+    val listState = rememberLazyListState()
+
+    val activeIndex = remember(lyrics, positionMs) {
+        if (!lyrics.isSynced || lyrics.lines.isEmpty()) -1
+        else lyrics.lines.indexOfLast { (it.timeMs ?: Long.MAX_VALUE) <= positionMs }
+    }
+
+    LaunchedEffect(activeIndex) {
+        if (activeIndex >= 0 && lyrics.isSynced) {
+            listState.animateScrollToItem(index = (activeIndex - 2).coerceAtLeast(0))
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                if (p.isDark) Color(0xE8121318) else Color(0xF0F4F5F9)
+            )
+            .border(1.dp, p.hairline, shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onFlipBack
+            )
+    ) {
+        if (circular) {
+            // Subtle vinyl grooves on the reverse side of the record
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                val maxR = size.minDimension / 2f
+                listOf(0.95f, 0.90f, 0.85f).forEachIndexed { idx, ratio ->
+                    drawCircle(
+                        color = if (idx % 2 == 0) Color(0x14FFFFFF) else Color(0x24000000),
+                        radius = maxR * ratio,
+                        center = c,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f)
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    horizontal = if (circular) 34.dp else 18.dp,
+                    vertical = if (circular) 24.dp else 14.dp
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Top bar with subtle "Текст" label and flip-back button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onFlipBack
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = if (lyrics.isSynced) "Текст · синхрон" else "Текст",
+                    color = p.textMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            when {
+                isLoading -> Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        color = p.accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                lyrics.lines.isEmpty() -> Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Для этого трека текст не найден\nНажмите, чтобы вернуться",
+                        color = p.textSecondary,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp
+                    )
+                }
+
+                else -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = if (circular) Alignment.CenterHorizontally else Alignment.Start
+                ) {
+                    itemsIndexed(lyrics.lines) { idx, line ->
+                        val isActive = lyrics.isSynced && idx == activeIndex
+                        val isPast = lyrics.isSynced && activeIndex >= 0 && idx < activeIndex
+                        val lineTime = line.timeMs
+                        Text(
+                            text = line.text,
+                            color = when {
+                                isActive -> p.textPrimary
+                                isPast -> p.textSecondary.copy(alpha = 0.55f)
+                                lyrics.isSynced -> p.textSecondary.copy(alpha = 0.78f)
+                                else -> p.textPrimary.copy(alpha = 0.9f)
+                            },
+                            fontSize = if (isActive) 18.sp else 15.sp,
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                            lineHeight = if (isActive) 24.sp else 21.sp,
+                            textAlign = if (circular) TextAlign.Center else TextAlign.Start,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    if (lineTime != null) {
+                                        onSeek(lineTime)
+                                    } else {
+                                        onFlipBack()
+                                    }
+                                }
+                                .padding(vertical = 2.dp)
+                        )
+                    }
+                    item { Spacer(modifier = Modifier.height(16.dp)) }
+                }
+            }
+        }
+    }
 }
