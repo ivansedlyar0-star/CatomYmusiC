@@ -3,10 +3,17 @@
 # kotlinx.serialization
 -keepclassmembers class kotlinx.serialization.json.** { *; }
 -keep,includedescriptorclasses class com.catom.ymusic.data.api.**$$serializer { *; }
+-keep,includedescriptorclasses class com.catom.ymusic.playback.**$$serializer { *; }
 -keepclassmembers class com.catom.ymusic.data.api.** {
     *** Companion;
 }
+-keepclassmembers class com.catom.ymusic.playback.** {
+    *** Companion;
+}
 -keepclasseswithmembers class com.catom.ymusic.data.api.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclasseswithmembers class com.catom.ymusic.playback.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keepclassmembers,allowobfuscation class * {

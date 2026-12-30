@@ -1,16 +1,10 @@
 package com.catom.ymusic.ui.screens
 
 import android.os.Build
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +28,14 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -52,17 +48,22 @@ import com.catom.ymusic.data.api.AccentPreset
 import com.catom.ymusic.data.api.AudioQuality
 import com.catom.ymusic.data.api.DesignStyle
 import com.catom.ymusic.data.api.HapticStrength
+import com.catom.ymusic.data.api.LyricLine
 import com.catom.ymusic.data.api.ThemeMode
+import com.catom.ymusic.data.api.TrackLyrics
 import com.catom.ymusic.data.api.UserAccount
 import com.catom.ymusic.data.cache.YandexCacheStatus
 import com.catom.ymusic.data.prefs.AppSettings
 import com.catom.ymusic.data.prefs.EqPreset
 import com.catom.ymusic.playback.EqBandInfo
+import com.catom.ymusic.ui.components.CatomSlider
 import com.catom.ymusic.ui.components.catomSurface
 import com.catom.ymusic.ui.haptics.HapticsEngine
 import com.catom.ymusic.ui.icons.CatomIcons
 import com.catom.ymusic.ui.theme.LocalCatomPalette
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 @Composable
 fun SettingsScreen(
@@ -79,6 +80,8 @@ fun SettingsScreen(
     onDynamicColorChange: (Boolean) -> Unit,
     onAccentChange: (AccentPreset) -> Unit,
     onVinylModeChange: (Boolean) -> Unit,
+    onLyricsTextScaleChange: (Float) -> Unit = {},
+    onLyricsOffsetMsChange: (Long) -> Unit = {},
     onRevolverVisibleCountChange: (Int) -> Unit,
     onRevolverArcChange: (Float) -> Unit,
     onRevolverDensityChange: (Float) -> Unit,
@@ -352,6 +355,206 @@ fun SettingsScreen(
                         onVinylModeChange(it)
                     }
                 )
+            }
+        }
+
+        // 2a. Lyrics size + sync offset with live 2-line spotlight glass preview
+        item {
+            SettingsCard(title = "Текст песни (Лирикс)") {
+                val previewLyrics = remember {
+                    TrackLyrics(
+                        isSynced = true,
+                        lines = listOf(
+                            LyricLine(0L, "Ночной проспект горит в окне"),
+                            LyricLine(2000L, "И бас качает в тишине"),
+                            LyricLine(4000L, "Две строчки ярче остальных"),
+                            LyricLine(6000L, "Вокруг них тает лёгкий дым"),
+                            LyricLine(8000L, "А сверху плавно гаснет след"),
+                            LyricLine(10000L, "И снизу еле виден свет")
+                        )
+                    )
+                }
+                var previewActiveIdx by remember { mutableIntStateOf(2) }
+                val previewRadius = if (settings.vinylMode) 98.dp else p.cardRadius
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(222.dp)
+                        .clip(RoundedCornerShape(previewRadius))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = if (p.isDark) {
+                                    listOf(
+                                        p.accent.copy(alpha = 0.22f),
+                                        Color(0x52181A22),
+                                        Color(0x4512141B)
+                                    )
+                                } else {
+                                    listOf(
+                                        p.accent.copy(alpha = 0.14f),
+                                        Color(0xCCFFFFFF),
+                                        Color(0xB8EFF2F7)
+                                    )
+                                }
+                            )
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(listOf(p.specularTop, p.hairline, p.specularBottom)),
+                            shape = RoundedCornerShape(previewRadius)
+                        )
+                        .padding(
+                            horizontal = if (settings.vinylMode) 28.dp else 16.dp,
+                            vertical = 10.dp
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Превью · 2 строки в фокусе (нажмите на строку)",
+                            color = p.textSecondary.copy(alpha = 0.8f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        LyricsSpotlightList(
+                            lyrics = previewLyrics,
+                            activeIndex = previewActiveIdx,
+                            circular = settings.vinylMode,
+                            textScale = settings.lyricsTextScale,
+                            onLineClick = { idx, _ ->
+                                haptics.softTap(view)
+                                previewActiveIdx = idx
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        )
+                    }
+                }
+
+                // Font size slider + chips
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Размер текста",
+                            color = p.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "${(settings.lyricsTextScale * 100).roundToInt()}%",
+                            color = p.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                    }
+                    CatomSlider(
+                        value = settings.lyricsTextScale,
+                        valueRange = 0.80f..1.85f,
+                        haptics = haptics,
+                        onValueChange = onLyricsTextScaleChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val sizePresets = listOf(
+                            "Мелкий" to 0.90f,
+                            "Баланс" to 1.15f,
+                            "Крупно" to 1.45f,
+                            "Гигант" to 1.75f
+                        )
+                        sizePresets.forEach { (label, scaleVal) ->
+                            ChoiceChipItem(
+                                label = label,
+                                selected = abs(settings.lyricsTextScale - scaleVal) < 0.05f,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    haptics.softTap(view)
+                                    onLyricsTextScaleChange(scaleVal)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Speed / Bluetooth lyrics sync offset slider
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Сдвиг синхронизации",
+                            color = p.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    settings.lyricsOffsetMs == 0L -> "Авто"
+                                    settings.lyricsOffsetMs > 0L -> "+${settings.lyricsOffsetMs} мс"
+                                    else -> "${settings.lyricsOffsetMs} мс"
+                                },
+                                color = if (settings.lyricsOffsetMs != 0L) p.accent else p.textMuted,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                            if (settings.lyricsOffsetMs != 0L) {
+                                Text(
+                                    text = "Сброс",
+                                    color = p.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            haptics.softTap(view)
+                                            onLyricsOffsetMsChange(0L)
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    CatomSlider(
+                        value = settings.lyricsOffsetMs.toFloat(),
+                        valueRange = -1500f..1500f,
+                        centeredZero = true,
+                        centerValue = 0f,
+                        haptics = haptics,
+                        onValueChange = { raw ->
+                            val snapped = if (abs(raw) < 40f) 0L else (raw / 25f).roundToLong() * 25L
+                            onLyricsOffsetMsChange(snapped)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                    )
+                    Text(
+                        text = "Если при ускорении или Bluetooth-звуке текст чуть спешит или отстаёт",
+                        color = p.textMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
             }
         }
 
@@ -1384,75 +1587,14 @@ private fun CatomEqSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val p = LocalCatomPalette.current
-    val min = valueRange.start
-    val max = valueRange.endInclusive
-    val span = (max - min).coerceAtLeast(0.001f)
-    val fraction = ((value - min) / span).coerceIn(0f, 1f)
-    val activeColor = if (enabled) p.accent else p.textMuted.copy(alpha = 0.5f)
-    val trackColor = if (p.isDark) Color(0x30FFFFFF) else Color(0x24000000)
-
-    Box(
+    CatomSlider(
+        value = value,
+        valueRange = valueRange,
+        onValueChange = onValueChange,
+        centeredZero = centeredZero,
+        centerValue = 0f,
+        enabled = enabled,
         modifier = modifier
-            .pointerInput(enabled, min, max) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(onTap = { offset ->
-                    val f = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onValueChange(min + f * span)
-                })
-            }
-            .pointerInput(enabled, min, max) {
-                if (!enabled) return@pointerInput
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    val f = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onValueChange(min + f * span)
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val cy = size.height / 2f
-            val thumbR = 6.dp.toPx()
-            val barH = 3.5.dp.toPx()
-            val startX = thumbR
-            val endX = (size.width - thumbR).coerceAtLeast(startX)
-            val x = startX + (endX - startX) * fraction
-            val anchorX = if (centeredZero) {
-                val zeroFraction = ((0f - min) / span).coerceIn(0f, 1f)
-                startX + (endX - startX) * zeroFraction
-            } else {
-                startX
-            }
-
-            drawLine(
-                color = trackColor,
-                start = Offset(startX, cy),
-                end = Offset(endX, cy),
-                strokeWidth = barH,
-                cap = StrokeCap.Round
-            )
-            if (centeredZero) {
-                drawLine(
-                    color = p.textMuted.copy(alpha = 0.45f),
-                    start = Offset(anchorX, cy - 5.dp.toPx()),
-                    end = Offset(anchorX, cy + 5.dp.toPx()),
-                    strokeWidth = 1.5.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-            drawLine(
-                color = activeColor,
-                start = Offset(anchorX, cy),
-                end = Offset(x, cy),
-                strokeWidth = barH,
-                cap = StrokeCap.Round
-            )
-            drawCircle(
-                color = activeColor,
-                radius = thumbR,
-                center = Offset(x, cy)
-            )
-        }
-    }
+    )
 }
+

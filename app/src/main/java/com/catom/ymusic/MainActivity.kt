@@ -61,6 +61,7 @@ import com.catom.ymusic.ui.screens.AuthScreen
 import com.catom.ymusic.ui.screens.FavoritesScreen
 import com.catom.ymusic.ui.screens.SearchScreen
 import com.catom.ymusic.ui.screens.SettingsScreen
+import com.catom.ymusic.ui.screens.SoundLabScreen
 import com.catom.ymusic.ui.screens.WaveScreen
 import com.catom.ymusic.ui.theme.CatomEase
 import com.catom.ymusic.ui.theme.CatomTheme
@@ -79,6 +80,7 @@ class MainActivity : ComponentActivity() {
             val settings by vm.settings.collectAsState()
             val ui by vm.ui.collectAsState()
             val playback by vm.playback.collectAsState()
+            val soundLab by vm.soundLab.collectAsState()
             val eqBandsInfo by vm.eqBandsInfo.collectAsState()
             val eqAttached by vm.eqAttached.collectAsState()
             val cacheUsageBytes by vm.cacheUsageBytes.collectAsState()
@@ -244,7 +246,9 @@ class MainActivity : ComponentActivity() {
                                         onOpenAuth = vm::openAuth,
                                         onTrackTitleClick = vm::openCurrentTrackAlbum,
                                         onArtistClick = vm::openCurrentTrackArtist,
-                                        onLoadLyrics = vm::loadTrackLyrics
+                                        onLoadLyrics = vm::loadTrackLyrics,
+                                        lyricsTextScale = settings.lyricsTextScale,
+                                        lyricsOffsetMs = settings.lyricsOffsetMs
                                     )
 
                                     MainTab.SETTINGS -> SettingsScreen(
@@ -261,6 +265,8 @@ class MainActivity : ComponentActivity() {
                                         onDynamicColorChange = vm::setDynamicColor,
                                         onAccentChange = vm::setAccentPreset,
                                         onVinylModeChange = vm::setVinylMode,
+                                        onLyricsTextScaleChange = vm::setLyricsTextScale,
+                                        onLyricsOffsetMsChange = vm::setLyricsOffsetMs,
                                         onRevolverVisibleCountChange = vm::setRevolverVisibleCount,
                                         onRevolverArcChange = vm::setRevolverArc,
                                         onRevolverDensityChange = vm::setRevolverDensity,
@@ -329,14 +335,14 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Back navigation for expanded island, detail screens, and global search
+                        // Back navigation for expanded island, detail screens, global search, and sound lab
                         BackHandler(
-                            enabled = ui.islandExpanded || ui.detailStack.isNotEmpty() || ui.isSearchOpen
+                            enabled = ui.islandExpanded || ui.detailStack.isNotEmpty() || ui.isSearchOpen || ui.isSoundLabOpen
                         ) {
                             vm.handleBack()
                         }
 
-                        // Compute collapsed Dynamic Island center Y so the search icon aligns on the exact same row
+                        // Compute collapsed Dynamic Island center Y so the search & sound lab icons align on the exact same row
                         val islandCollapsedH = settings.islandHeightDp.dp
                         val islandBaseTop = if (settings.islandAutoCutout) {
                             (cutoutCenterYDp - islandCollapsedH / 2f).coerceAtLeast(1.dp)
@@ -348,12 +354,57 @@ class MainActivity : ComponentActivity() {
                         val searchBtnTop = (islandCollapsedTop + islandCollapsedH / 2f - searchBtnSize / 2f)
                             .coerceAtLeast(4.dp)
 
+                        val topButtonsVisible = ui.selectedTab == MainTab.WAVE &&
+                            !ui.islandExpanded &&
+                            !ui.isSearchOpen &&
+                            !ui.isSoundLabOpen &&
+                            ui.detailStack.isEmpty()
+
+                        // Top-left Sound Lab circular glass button (symmetric to top-right Search)
+                        val soundLabActive = soundLab.isModified || settings.eqEnabled
+                        AnimatedVisibility(
+                            visible = topButtonsVisible,
+                            enter = fadeIn(tween(180, easing = CatomEase)),
+                            exit = fadeOut(tween(120)),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(top = searchBtnTop, start = 16.dp)
+                                .zIndex(105f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(searchBtnSize)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            soundLabActive -> p.accent.copy(alpha = if (p.isDark) 0.24f else 0.16f)
+                                            p.isDark -> androidx.compose.ui.graphics.Color(0x9915161A)
+                                            else -> androidx.compose.ui.graphics.Color(0xCCFFFFFF)
+                                        }
+                                    )
+                                    .border(
+                                        width = if (soundLabActive) 1.3.dp else 1.dp,
+                                        color = if (soundLabActive) p.accent.copy(alpha = 0.85f) else p.hairline,
+                                        shape = CircleShape
+                                    )
+                                    .clickable {
+                                        vm.haptics.softTap(hostView)
+                                        vm.openSoundLab()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = CatomIcons.SoundLab,
+                                    contentDescription = "Лаборатория звука",
+                                    tint = if (soundLabActive) p.accent else p.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
                         // Top-right magnifying glass button on the center (WAVE) screen at the level of the Dynamic Island
                         AnimatedVisibility(
-                            visible = ui.selectedTab == MainTab.WAVE &&
-                                !ui.islandExpanded &&
-                                !ui.isSearchOpen &&
-                                ui.detailStack.isEmpty(),
+                            visible = topButtonsVisible,
                             enter = fadeIn(tween(180, easing = CatomEase)),
                             exit = fadeOut(tween(120)),
                             modifier = Modifier
@@ -387,6 +438,41 @@ class MainActivity : ComponentActivity() {
 
                         val likedIdsSet = remember(ui.likedTracks) {
                             ui.likedTracks.map { it.id }.toSet()
+                        }
+
+                        // Sound Lab audio studio overlay
+                        AnimatedVisibility(
+                            visible = ui.isSoundLabOpen,
+                            enter = fadeIn(tween(180, easing = CatomEase)),
+                            exit = fadeOut(tween(140)),
+                            modifier = Modifier.zIndex(96f)
+                        ) {
+                            SoundLabScreen(
+                                config = soundLab,
+                                settings = settings,
+                                playback = playback,
+                                eqBandsInfo = eqBandsInfo,
+                                eqAttached = eqAttached,
+                                haptics = vm.haptics,
+                                topExtraPadding = if (settings.hideStatusBar) {
+                                    (cutoutBottomDp.takeIf { it > 0.dp } ?: 27.dp) + 8.dp
+                                } else {
+                                    6.dp
+                                },
+                                onClose = vm::closeSoundLab,
+                                onTogglePlayPause = vm::togglePlayPause,
+                                onNext = vm::nextTrack,
+                                onApplyPreset = vm::applySoundLabPreset,
+                                onUpdateConfig = vm::updateSoundLab,
+                                onReset = vm::resetSoundLab,
+                                onPersistChange = vm::setSoundLabPersist,
+                                onLyricsOffsetChange = vm::setLyricsOffsetMs,
+                                onEqEnabledChange = vm::setEqEnabled,
+                                onApplyEqPreset = vm::applyEqPreset,
+                                onEqBandChange = vm::setEqBand,
+                                onBassBoostChange = vm::setBassBoost,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
 
                         // Global Search overlay

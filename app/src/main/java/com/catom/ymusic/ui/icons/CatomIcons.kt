@@ -514,4 +514,51 @@ object CatomIcons {
             }
         }
     }
+
+    val SoundLab: ImageVector by lazy {
+        icon("SoundLab") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(3f, 10f); lineTo(3f, 14f)
+                moveTo(7.5f, 6f); lineTo(7.5f, 18f)
+                moveTo(12f, 3.5f); lineTo(12f, 20.5f)
+                moveTo(16.5f, 7f); lineTo(16.5f, 17f)
+                moveTo(21f, 10f); lineTo(21f, 14f)
+            }
+        }
+    }
+
+    val Link: ImageVector by lazy {
+        icon("Link") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(10f, 13f)
+                curveTo(10.43f, 13.57f, 10.98f, 14.04f, 11.61f, 14.37f)
+                curveTo(12.89f, 15.05f, 14.45f, 14.94f, 15.62f, 14.1f)
+                curveTo(15.72f, 14.03f, 15.81f, 13.95f, 15.9f, 13.86f)
+                lineTo(18.9f, 10.86f)
+                curveTo(20.51f, 9.2f, 20.47f, 6.55f, 18.81f, 4.94f)
+                curveTo(17.18f, 3.36f, 14.59f, 3.36f, 12.96f, 4.94f)
+                lineTo(11.24f, 6.65f)
+                moveTo(14f, 11f)
+                curveTo(13.57f, 10.43f, 13.02f, 9.96f, 12.39f, 9.63f)
+                curveTo(11.11f, 8.95f, 9.55f, 9.06f, 8.38f, 9.9f)
+                curveTo(8.28f, 9.97f, 8.19f, 10.05f, 8.1f, 10.14f)
+                lineTo(5.1f, 13.14f)
+                curveTo(3.49f, 14.8f, 3.53f, 17.45f, 5.19f, 19.06f)
+                curveTo(6.82f, 20.64f, 9.41f, 20.64f, 11.04f, 19.06f)
+                lineTo(12.75f, 17.35f)
+            }
+        }
+    }
 }

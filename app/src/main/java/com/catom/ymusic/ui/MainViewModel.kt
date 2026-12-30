@@ -47,6 +47,7 @@ data class MainUiState(
     val selectedTab: MainTab = MainTab.WAVE,
     val islandExpanded: Boolean = false,
     val isSearchOpen: Boolean = false,
+    val isSoundLabOpen: Boolean = false,
     val detailStack: List<DetailRoute> = emptyList(),
     val pendingWaveOptionId: String = "preset:${WavePreset.MY_WAVE.id}",
     val isWaveLoading: Boolean = false,
@@ -64,6 +65,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as CatomApp
     val settings = app.settingsStore.state
     val playback = app.playbackController.state
+    val soundLab = app.soundLabState
     val eqBandsInfo = app.equalizerManager.bands
     val eqAttached = app.equalizerManager.isAttached
     val cacheUsageBytes = app.audioCacheManager.cacheUsageBytes
@@ -245,6 +247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.value = _ui.value.copy(
             selectedTab = tab,
             isSearchOpen = false,
+            isSoundLabOpen = false,
             detailStack = emptyList()
         )
     }
@@ -252,12 +255,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openSearch() {
         _ui.value = _ui.value.copy(
             islandExpanded = false,
+            isSoundLabOpen = false,
             isSearchOpen = true
         )
     }
 
     fun closeSearch() {
         _ui.value = _ui.value.copy(isSearchOpen = false)
+    }
+
+    fun openSoundLab() {
+        _ui.value = _ui.value.copy(
+            islandExpanded = false,
+            isSearchOpen = false,
+            isSoundLabOpen = true
+        )
+    }
+
+    fun closeSoundLab() {
+        _ui.value = _ui.value.copy(isSoundLabOpen = false)
     }
 
     fun openArtist(artistId: Long, name: String = "") {
@@ -347,6 +363,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             cur.detailStack.isNotEmpty() -> {
                 popDetail()
+                true
+            }
+            cur.isSoundLabOpen -> {
+                closeSoundLab()
                 true
             }
             cur.isSearchOpen -> {
@@ -1018,6 +1038,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setHapticStrength(strength: HapticStrength) = app.settingsStore.setHapticStrength(strength)
     fun setAudioQuality(quality: AudioQuality) = app.settingsStore.setAudioQuality(quality)
     fun setCacheLimitMb(limitMb: Int) = app.settingsStore.setCacheLimitMb(limitMb)
+    fun setLyricsTextScale(scale: Float) = app.settingsStore.setLyricsTextScale(scale)
+    fun setLyricsOffsetMs(offsetMs: Long) = app.settingsStore.setLyricsOffsetMs(offsetMs)
+    fun applySoundLabPreset(preset: com.catom.ymusic.playback.SoundLabPreset) = app.applySoundLabPreset(preset)
+    fun updateSoundLab(transform: (com.catom.ymusic.playback.SoundLabConfig) -> com.catom.ymusic.playback.SoundLabConfig) =
+        app.updateSoundLab(transform)
+    fun resetSoundLab() = app.resetSoundLab()
+    fun setSoundLabPersist(persist: Boolean) = app.setSoundLabPersist(persist)
 
     companion object {
         const val SOURCE_FAVORITES = "collection:favorites"

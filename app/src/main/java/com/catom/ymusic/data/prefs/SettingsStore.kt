@@ -65,7 +65,11 @@ data class AppSettings(
     val hideStatusBar: Boolean = false,
     val customWaves: List<com.catom.ymusic.data.api.CustomWaveConfig> = emptyList(),
     val vinylMode: Boolean = false,
-    val favoritesViewMode: FavoritesViewMode = FavoritesViewMode.LIST
+    val favoritesViewMode: FavoritesViewMode = FavoritesViewMode.LIST,
+    val lyricsTextScale: Float = 1.15f,
+    val lyricsOffsetMs: Long = 0L,
+    val soundLabPersist: Boolean = false,
+    val soundLabSavedConfig: com.catom.ymusic.playback.SoundLabConfig = com.catom.ymusic.playback.SoundLabConfig()
 )
 
 class SettingsStore(context: Context) {
@@ -112,6 +116,14 @@ class SettingsStore(context: Context) {
         val customWaves = runCatching {
             json.decodeFromString<List<com.catom.ymusic.data.api.CustomWaveConfig>>(customWavesJson)
         }.getOrDefault(emptyList())
+        val soundLabJson = prefs.getString("sound_lab_json", null)
+        val soundLabConfig = if (!soundLabJson.isNullOrBlank()) {
+            runCatching {
+                json.decodeFromString(com.catom.ymusic.playback.SoundLabConfig.serializer(), soundLabJson)
+            }.getOrDefault(com.catom.ymusic.playback.SoundLabConfig())
+        } else {
+            com.catom.ymusic.playback.SoundLabConfig()
+        }
 
         return AppSettings(
             designStyle = design,
@@ -148,7 +160,11 @@ class SettingsStore(context: Context) {
             hideStatusBar = prefs.getBoolean("hide_status_bar", false),
             customWaves = customWaves,
             vinylMode = prefs.getBoolean("vinyl_mode", false),
-            favoritesViewMode = favMode
+            favoritesViewMode = favMode,
+            lyricsTextScale = prefs.getFloat("lyrics_text_scale", 1.15f).coerceIn(0.8f, 1.85f),
+            lyricsOffsetMs = prefs.getLong("lyrics_offset_ms", 0L).coerceIn(-1500L, 1500L),
+            soundLabPersist = prefs.getBoolean("sound_lab_persist", false),
+            soundLabSavedConfig = soundLabConfig
         )
     }
 
@@ -163,6 +179,12 @@ class SettingsStore(context: Context) {
                 next.customWaves
             )
         }.getOrDefault("[]")
+        val soundLabJson = runCatching {
+            json.encodeToString(
+                com.catom.ymusic.playback.SoundLabConfig.serializer(),
+                next.soundLabSavedConfig
+            )
+        }.getOrDefault("{}")
         prefs.edit()
             .putString("design_style", next.designStyle.name)
             .putString("theme_mode", next.themeMode.name)
@@ -197,6 +219,10 @@ class SettingsStore(context: Context) {
             .putString("custom_waves_json", wavesJson)
             .putBoolean("vinyl_mode", next.vinylMode)
             .putString("favorites_view_mode", next.favoritesViewMode.name)
+            .putFloat("lyrics_text_scale", next.lyricsTextScale)
+            .putLong("lyrics_offset_ms", next.lyricsOffsetMs)
+            .putBoolean("sound_lab_persist", next.soundLabPersist)
+            .putString("sound_lab_json", soundLabJson)
             .apply()
     }
 
@@ -252,6 +278,12 @@ class SettingsStore(context: Context) {
     }
     fun setVinylMode(enabled: Boolean) = update { it.copy(vinylMode = enabled) }
     fun setFavoritesViewMode(mode: FavoritesViewMode) = update { it.copy(favoritesViewMode = mode) }
+    fun setLyricsTextScale(scale: Float) = update { it.copy(lyricsTextScale = scale.coerceIn(0.8f, 1.85f)) }
+    fun setLyricsOffsetMs(offsetMs: Long) = update { it.copy(lyricsOffsetMs = offsetMs.coerceIn(-1500L, 1500L)) }
+    fun setSoundLabPersist(persist: Boolean) = update { it.copy(soundLabPersist = persist) }
+    fun setSoundLabSavedConfig(config: com.catom.ymusic.playback.SoundLabConfig) = update {
+        it.copy(soundLabSavedConfig = config)
+    }
 
     fun setEqEnabled(enabled: Boolean) = update { it.copy(eqEnabled = enabled) }
     fun applyEqPreset(preset: EqPreset) = update {

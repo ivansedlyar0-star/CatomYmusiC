@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -47,18 +48,20 @@ fun VinylDisc(
     track: Track?,
     isPlaying: Boolean,
     haptics: HapticsEngine,
+    playbackSpeed: Float = 1.0f,
     onCenterTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val p = LocalCatomPalette.current
     val view = LocalView.current
+    val currentSpeed by rememberUpdatedState(playbackSpeed)
 
     var rotationDeg by remember { mutableFloatStateOf(0f) }
     var angularVelocity by remember { mutableFloatStateOf(0f) } // deg/sec
     var isDragging by remember { mutableStateOf(false) }
     var accumulatedTickDeg by remember { mutableFloatStateOf(0f) }
 
-    // Continuous 33 RPM spin + inertia decay loop
+    // Continuous 33 RPM spin (scaled by playback speed) + inertia decay loop
     LaunchedEffect(isPlaying, isDragging) {
         var lastNs = 0L
         while (true) {
@@ -66,7 +69,7 @@ fun VinylDisc(
                 if (lastNs != 0L) {
                     val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     if (!isDragging) {
-                        val targetSpeed = if (isPlaying) 24f else 0f
+                        val targetSpeed = if (isPlaying) 24f * currentSpeed else 0f
                         // Smoothly decay manual scratch inertia back toward playback speed
                         val blend = (1f - (dt * 2.8f)).coerceIn(0f, 1f)
                         angularVelocity = targetSpeed + (angularVelocity - targetSpeed) * blend

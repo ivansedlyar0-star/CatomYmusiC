@@ -7,6 +7,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.roundToLong
 
 data class PlaybackState(
     val queue: List<Track> = emptyList(),
@@ -34,6 +36,8 @@ data class PlaybackState(
     val isShuffled: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
     val activeWave: WavePreset = WavePreset.MY_WAVE,
     val activeCustomWave: com.catom.ymusic.data.api.CustomWaveConfig? = null,
     val sourceTitleOverride: String? = null,
@@ -76,6 +80,9 @@ class PlaybackController(
                 val mc = future.get()
                 controller = mc
                 mc.shuffleModeEnabled = _state.value.isShuffled
+                mc.setPlaybackParameters(
+                    PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch)
+                )
                 attachListener(mc)
             }
         }, ContextCompat.getMainExecutor(context))
@@ -93,6 +100,15 @@ class PlaybackController(
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
                 _state.value = _state.value.copy(isShuffled = shuffleModeEnabled)
+            }
+
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                val current = _state.value.currentTrack
+                if (current?.source != TrackSource.DEMO) {
+                    _state.value = _state.value.copy(
+                        positionMs = mc.currentPosition.coerceAtLeast(0L)
+                    )
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -229,9 +245,29 @@ class PlaybackController(
         val items = tracks.map { it.toMediaItem() }
         mc.setMediaItems(items, startIndex, 0L)
         mc.shuffleModeEnabled = _state.value.isShuffled
+        mc.setPlaybackParameters(
+            PlaybackParameters(_state.value.playbackSpeed, _state.value.playbackPitch)
+        )
         mc.prepare()
         if (autoPlay) mc.play() else mc.pause()
         updateTicker()
+    }
+
+    fun setSpeedAndPitch(speed: Float, pitch: Float) {
+        val safeSpeed = speed.coerceIn(0.55f, 1.55f)
+        val safePitch = pitch.coerceIn(0.55f, 1.65f)
+        val mc = controller
+        val livePos = if (mc != null && _state.value.currentTrack?.source != TrackSource.DEMO) {
+            mc.currentPosition.coerceAtLeast(0L)
+        } else {
+            _state.value.positionMs
+        }
+        _state.value = _state.value.copy(
+            playbackSpeed = safeSpeed,
+            playbackPitch = safePitch,
+            positionMs = livePos
+        )
+        mc?.setPlaybackParameters(PlaybackParameters(safeSpeed, safePitch))
     }
 
     fun toggleShuffle() {
@@ -415,7 +451,8 @@ class PlaybackController(
                 val cur = _state.value
                 if (cur.currentTrack?.source == TrackSource.DEMO) {
                     if (demoPlaying) {
-                        val nextPos = cur.positionMs + 250L
+                        val delta = (65f * cur.playbackSpeed).roundToLong().coerceAtLeast(20L)
+                        val nextPos = cur.positionMs + delta
                         if (cur.durationMs > 0L && nextPos >= cur.durationMs) {
                             next()
                         } else {
@@ -431,7 +468,7 @@ class PlaybackController(
                         )
                     }
                 }
-                delay(250L)
+                delay(65L)
             }
         }
     }
