@@ -4,7 +4,7 @@
   <p><b>Минималистичный Android-клиент для Яндекс Музыки — без лишнего шума, лент и рекомендательного мусора.</b></p>
 
   <p>
-    <img src="https://img.shields.io/badge/release-v1.1.0-89A2F8?style=flat-square" alt="Release v1.1.0" />
+    <img src="https://img.shields.io/badge/release-v1.1.1-89A2F8?style=flat-square" alt="Release v1.1.1" />
     <img src="https://img.shields.io/badge/APK-3.5%20MB-2ea44f?style=flat-square" alt="APK 3.5 MB" />
     <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026%2B)-3DDC84?style=flat-square" alt="Android 8.0+" />
     <img src="https://img.shields.io/badge/Kotlin%20%2B%20Compose-Material3%20%2F%20Media3-7F52FF?style=flat-square" alt="Kotlin and Compose" />
@@ -13,7 +13,7 @@
 
   <p>
     <a href="https://github.com/ivansedlyar0-star/CatomYmusiC/raw/main/releases/CatomYmusiC.apk">
-      <img src="https://img.shields.io/badge/Скачать-CatomYmusiC.apk%20(v1.1.0)-89A2F8?style=for-the-badge&logo=android&logoColor=white" alt="Скачать CatomYmusiC.apk" />
+      <img src="https://img.shields.io/badge/Скачать-CatomYmusiC.apk%20(v1.1.1)-89A2F8?style=for-the-badge&logo=android&logoColor=white" alt="Скачать CatomYmusiC.apk" />
     </a>
   </p>
 </div>
@@ -35,12 +35,12 @@
   <table>
     <tr>
       <td align="center" width="33%">
-        <img src="docs/screenshots/player.png" alt="Плеер" width="230" /><br/>
-        <sub><b>Плеер и островок</b></sub>
+        <img src="docs/screenshots/player.png" alt="Плеер, островок и поиск" width="230" /><br/>
+        <sub><b>Плеер, островок и поиск</b></sub>
       </td>
       <td align="center" width="33%">
-        <img src="docs/screenshots/island_fan.png" alt="Островок веером" width="230" /><br/>
-        <sub><b>Выбор волны · Веер</b></sub>
+        <img src="docs/screenshots/lyrics_flip.png" alt="Стеклянный текст песни" width="230" /><br/>
+        <sub><b>Переворот обложки · текст песни</b></sub>
       </td>
       <td align="center" width="33%">
         <img src="docs/screenshots/island_poly.png" alt="Островок многогранник" width="230" /><br/>
@@ -49,8 +49,22 @@
     </tr>
     <tr>
       <td align="center" width="33%">
-        <img src="docs/screenshots/favorites_drum.png" alt="Любимые барабан и настроения" width="230" /><br/>
-        <sub><b>Любимые · Барабан и настроения</b></sub>
+        <img src="docs/screenshots/search.png" alt="Глобальный поиск" width="230" /><br/>
+        <sub><b>Глобальный поиск по каталогу</b></sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/artist_page.png" alt="Страница артиста" width="230" /><br/>
+        <sub><b>Страница артиста</b></sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/album_page.png" alt="Страница альбома" width="230" /><br/>
+        <sub><b>Страница альбома</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/favorites_coverflow.png" alt="Любимые 3D Cover Flow" width="230" /><br/>
+        <sub><b>Любимые · 3D Cover Flow</b></sub>
       </td>
       <td align="center" width="33%">
         <img src="docs/screenshots/favorites_grid.png" alt="Любимые плитка" width="230" /><br/>
@@ -89,6 +103,12 @@
 - **Тактильный отклик «револьвер»:** металлические щелчки `PRIMITIVE_TICK / CLICK` с фолбэками для любых моторов, отдельный щелчок нижней панели.
 - **Опция «Скрывать строку состояния»:** скрывает системные значки (VPN/уведомления), чтобы островок оставался полностью чёрным. Часы вызываются свайпом сверху.
 
+### Поиск, страницы артиста/альбома и текст песни (`v1.1+`)
+- **Глобальный поиск по Яндекс Музыке:** кнопка лупы в правом верхнем углу экрана плеера (на одном уровне с островком) с фильтрами `Всё`, `Треки`, `Артисты` и `Альбомы`.
+- **Страницы артиста и альбома:** на главном экране название трека открывает страницу альбома, имя исполнителя — страницу артиста (популярные треки, дискография, похожие артисты, запуск/перемешивание, лайки и скачивание).
+- **Переворот обложки и винила на 180° для текста:** тап по обложке (или по центру виниловой пластинки, не забирая у неё вращение пальцем) переворачивает карточку на стеклянную подложку `Liquid Glass` с просвечивающей размытой обложкой, синхронизированным LRC-текстом (перемотка по строкам) или обычным текстом.
+- **Чистый фильтр музыки:** автоматическое исключение аудиокниг, подкастов, лекций, сказок и записей длиннее 30 минут из любимых, волн и поиска.
+
 ### Чистые и разнообразные волны
 - **Два основных набора** (`Яндекс Музыка` и `Классический`) + **`Эксперимент`**.
 - **«Любимое» всегда под рукой** (2-я позиция сразу после «Моей волны»), а при запуске из коллекции сверху отображается честный заголовок (`Любимые треки`, `Любимые · Энергичное`, `Офлайн и файлы`) — без подмешивания чужих треков из старой волны.
@@ -105,20 +125,20 @@
 ### Дизайн и звук
 - **Две дизайн-системы:** `Liquid Glass` (стекло, глубина, цвет обложки) и `Unslop` (строгий графит и спокойный хром).
 - **Темы:** системная, тёмная, светлая + **Material You** (Android 12+) или 4 встроенных акцента.
-- **Интерактивная виниловая пластинка** на главном экране — вращается при воспроизведении и крутится пальцем.
+- **Интерактивная виниловая пластинка** на главном экране — вращается при воспроизведении, крутится пальцем и переворачивается по тапу в центр для показа текста.
 - **5-полосный эквалайзер**, пресеты и Bass Boost.
 
 ---
 
 ## Установка и проверка файла
 
-1. Скачайте подписанный релизный APK: [**`releases/CatomYmusiC.apk`**](https://github.com/ivansedlyar0-star/CatomYmusiC/raw/main/releases/CatomYmusiC.apk) (`v1.1.0`, **`3.5 МБ`**).
+1. Скачайте подписанный релизный APK: [**`releases/CatomYmusiC.apk`**](https://github.com/ivansedlyar0-star/CatomYmusiC/raw/main/releases/CatomYmusiC.apk) (`v1.1.1`, **`3.5 МБ`**).
 2. Разрешите установку из неизвестных источников и установите файл.
 3. Войдите в свой аккаунт Яндекс Музыки (с активной подпиской Яндекс Плюс).
 
 **SHA-256 (`CatomYmusiC.apk`):**
 ```text
-f5d6707e7cc274311679acc3638f75de4e64d84c55cc1aa1c5f5ffecf00d5bde
+5913fab7f4bd862b63f534c6370d2e5ffd8b81185359e01fa0fe71d07d875831
 ```
 
 ### Совместимость (включая Huawei)

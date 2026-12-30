@@ -1,9 +1,11 @@
 package com.catom.ymusic.ui.screens
 
+import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,13 +39,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -53,6 +61,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.catom.ymusic.data.api.Track
 import com.catom.ymusic.data.api.TrackLyrics
 import com.catom.ymusic.data.api.TrackSource
@@ -174,6 +185,7 @@ fun WaveScreen(
 
             LaunchedEffect(track?.id, showLyrics) {
                 if (showLyrics && track != null) {
+                    lyricsData = TrackLyrics()
                     lyricsLoading = true
                     lyricsData = onLoadLyrics(track)
                     lyricsLoading = false
@@ -274,6 +286,7 @@ fun WaveScreen(
                 // Back face (synced / plain lyrics, counter-rotated 180° so text is readable)
                 if (showBack) {
                     LyricsBackFace(
+                        track = track,
                         lyrics = lyricsData,
                         isLoading = lyricsLoading,
                         positionMs = playback.positionMs,
@@ -600,6 +613,7 @@ fun formatDuration(ms: Long): String {
 
 @Composable
 private fun LyricsBackFace(
+    track: Track?,
     lyrics: TrackLyrics,
     isLoading: Boolean,
     positionMs: Long,
@@ -611,6 +625,7 @@ private fun LyricsBackFace(
     val p = LocalCatomPalette.current
     val shape = if (circular) CircleShape else RoundedCornerShape(p.artworkRadius)
     val listState = rememberLazyListState()
+    val coverUrl = track?.coverUrl(400)
 
     val activeIndex = remember(lyrics, positionMs) {
         if (!lyrics.isSynced || lyrics.lines.isEmpty()) -1
@@ -623,27 +638,96 @@ private fun LyricsBackFace(
         }
     }
 
+    val glassFill = if (p.isLiquidGlass) {
+        Brush.verticalGradient(
+            colors = if (p.isDark) {
+                listOf(
+                    Color(0x5C2C2F3A),
+                    Color(0x3D171920),
+                    Color(0x521B1D24)
+                )
+            } else {
+                listOf(
+                    Color(0xB8FFFFFF),
+                    Color(0x8FEFF1F6),
+                    Color(0xA6FFFFFF)
+                )
+            }
+        )
+    } else {
+        Brush.verticalGradient(listOf(p.raised, p.raised))
+    }
+
+    val rimBrush = if (p.isLiquidGlass) {
+        Brush.linearGradient(colors = listOf(p.specularTop, p.hairline, p.specularBottom))
+    } else {
+        Brush.linearGradient(colors = listOf(p.hairline, p.hairline))
+    }
+
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                if (p.isDark) Color(0xE8121318) else Color(0xF0F4F5F9)
-            )
-            .border(1.dp, p.hairline, shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onFlipBack
             )
     ) {
+        // Subtle blurred artwork bleeding through frosted Liquid Glass
+        if (p.isLiquidGlass && coverUrl != null) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(coverUrl)
+                    .crossfade(220)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.14f
+                        scaleY = 1.14f
+                        alpha = if (p.isDark) 0.22f else 0.16f
+                    }
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier.blur(26.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
+        }
+
+        // Translucent frosted glass body + top highlight sheen + specular rim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(glassFill)
+                .then(
+                    if (p.isLiquidGlass) {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = if (p.isDark) 0.09f else 0.28f),
+                                0.30f to Color.Transparent,
+                                1.0f to Color.Transparent
+                            )
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .border(width = 1.dp, brush = rimBrush, shape = shape)
+        )
+
         if (circular) {
-            // Subtle vinyl grooves on the reverse side of the record
+            // Subtle glass vinyl grooves on the reverse side of the record
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val c = Offset(size.width / 2f, size.height / 2f)
                 val maxR = size.minDimension / 2f
                 listOf(0.95f, 0.90f, 0.85f).forEachIndexed { idx, ratio ->
                     drawCircle(
-                        color = if (idx % 2 == 0) Color(0x14FFFFFF) else Color(0x24000000),
+                        color = if (idx % 2 == 0) Color(0x1CFFFFFF) else Color(0x1F000000),
                         radius = maxR * ratio,
                         center = c,
                         style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f)
@@ -661,7 +745,7 @@ private fun LyricsBackFace(
                 ),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar with subtle "Текст" label and flip-back button
+            // Top bar with subtle "Текст" label
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -676,13 +760,13 @@ private fun LyricsBackFace(
             ) {
                 Text(
                     text = if (lyrics.isSynced) "Текст · синхрон" else "Текст",
-                    color = p.textMuted,
+                    color = p.textSecondary.copy(alpha = 0.82f),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             when {
                 isLoading -> Box(
@@ -718,10 +802,24 @@ private fun LyricsBackFace(
                     state = listState,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.07f to Color.Black,
+                                    0.91f to Color.Black,
+                                    1.0f to Color.Transparent
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        },
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = if (circular) Alignment.CenterHorizontally else Alignment.Start
                 ) {
+                    item { Spacer(modifier = Modifier.height(6.dp)) }
                     itemsIndexed(lyrics.lines) { idx, line ->
                         val isActive = lyrics.isSynced && idx == activeIndex
                         val isPast = lyrics.isSynced && activeIndex >= 0 && idx < activeIndex
@@ -730,9 +828,9 @@ private fun LyricsBackFace(
                             text = line.text,
                             color = when {
                                 isActive -> p.textPrimary
-                                isPast -> p.textSecondary.copy(alpha = 0.55f)
+                                isPast -> p.textSecondary.copy(alpha = 0.52f)
                                 lyrics.isSynced -> p.textSecondary.copy(alpha = 0.78f)
-                                else -> p.textPrimary.copy(alpha = 0.9f)
+                                else -> p.textPrimary.copy(alpha = 0.92f)
                             },
                             fontSize = if (isActive) 18.sp else 15.sp,
                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
