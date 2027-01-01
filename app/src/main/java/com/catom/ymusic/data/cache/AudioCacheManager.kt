@@ -34,6 +34,7 @@ class AudioCacheManager(
     private val cacheDir = File(appContext.filesDir, "audio_stream_cache").apply { mkdirs() }
     private val offlineDir = File(appContext.filesDir, "offline_tracks").apply { mkdirs() }
     private val metaFile = File(appContext.filesDir, "offline_meta.json")
+    private val likedMetaFile = File(appContext.filesDir, "liked_tracks_cache.json")
     private val dbProvider = StandaloneDatabaseProvider(appContext)
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -145,16 +146,7 @@ class AudioCacheManager(
                 source = TrackSource.YANDEX
             )
         }
-        val ids = downloaded.map { it.id }.toMutableSet()
-        runCatching {
-            simpleCache.keys.forEach { key ->
-                if (key.startsWith("ym_track_")) {
-                    val bytes = simpleCache.getCachedBytes(key, 0L, Long.MAX_VALUE)
-                    if (bytes > 64_000L) ids.add(key.removePrefix("ym_track_"))
-                }
-            }
-        }
-        _cachedTrackIds.value = ids
+        _cachedTrackIds.value = downloaded.map { it.id }.toSet()
     }
 
     suspend fun clearAllCache() = withContext(Dispatchers.IO) {
@@ -166,6 +158,43 @@ class AudioCacheManager(
         offlineDir.listFiles()?.forEach { it.delete() }
         saveMetas(emptyList())
         refreshStatsSync()
+    }
+
+    fun loadCachedLikedTracks(): List<Track> {
+        val metas = loadMetaList(likedMetaFile)
+        if (metas.isEmpty()) return emptyList()
+        val cachedIds = _cachedTrackIds.value
+        return metas.map { meta ->
+            val downloaded = isTrackDownloaded(meta.id)
+            Track(
+                id = meta.id,
+                title = meta.title,
+                artist = meta.artist,
+                albumTitle = meta.albumTitle,
+                durationMs = meta.durationMs,
+                coverUri = meta.coverUri,
+                localUri = if (downloaded) "file://${getOfflineFile(meta.id).absolutePath}" else null,
+                isCached = downloaded || meta.id in cachedIds,
+                isLiked = true,
+                source = TrackSource.YANDEX
+            )
+        }
+    }
+
+    suspend fun saveCachedLikedTracks(tracks: List<Track>) = withContext(Dispatchers.IO) {
+        val metas = tracks
+            .filter { it.source == TrackSource.YANDEX }
+            .map { track ->
+                SavedTrackMeta(
+                    id = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    albumTitle = track.albumTitle,
+                    durationMs = track.durationMs,
+                    coverUri = track.coverUri
+                )
+            }
+        saveMetaList(likedMetaFile, metas)
     }
 
     private fun recordMeta(track: Track) {
@@ -184,15 +213,19 @@ class AudioCacheManager(
         saveMetas(list)
     }
 
-    private fun loadMetas(): List<SavedTrackMeta> {
-        if (!metaFile.exists()) return emptyList()
+    private fun loadMetas(): List<SavedTrackMeta> = loadMetaList(metaFile)
+
+    private fun saveMetas(items: List<SavedTrackMeta>) = saveMetaList(metaFile, items)
+
+    private fun loadMetaList(file: File): List<SavedTrackMeta> {
+        if (!file.exists()) return emptyList()
         return runCatching {
-            json.decodeFromString<List<SavedTrackMeta>>(metaFile.readText())
+            json.decodeFromString<List<SavedTrackMeta>>(file.readText())
         }.getOrDefault(emptyList())
     }
 
-    private fun saveMetas(items: List<SavedTrackMeta>) {
-        runCatching { metaFile.writeText(json.encodeToString(items)) }
+    private fun saveMetaList(file: File, items: List<SavedTrackMeta>) {
+        runCatching { file.writeText(json.encodeToString(items)) }
     }
 
     private fun dirSize(dir: File): Long {

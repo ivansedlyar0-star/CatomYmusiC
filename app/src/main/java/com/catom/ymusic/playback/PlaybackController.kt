@@ -59,7 +59,9 @@ class PlaybackController(
     private val cacheManager: AudioCacheManager,
     private val onNeedMoreWaveTracks: suspend (WavePreset, String?, List<String>, Set<String>) -> Triple<List<Track>, String?, String?>,
     private val onWaveFeedback: (stationId: String, radioSessionId: String?, batchId: String?, type: String, trackId: String?, playedSec: Double) -> Unit,
-    private val onCurrentTrackChanged: (String) -> Unit = {}
+    private val onCurrentTrackChanged: (String) -> Unit = {},
+    private val isNetworkAvailable: () -> Boolean = { true },
+    private val onSwitchWaveToOffline: (autoPlay: Boolean) -> Boolean = { false }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controller: MediaController? = null
@@ -165,6 +167,9 @@ class PlaybackController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (!_state.value.isCollectionPlayback && !isNetworkAvailable()) {
+                    if (onSwitchWaveToOffline(true)) return
+                }
                 _state.value = _state.value.copy(
                     isPlaying = false,
                     isBuffering = false,
@@ -424,19 +429,34 @@ class PlaybackController(
         val playedIds = queue.map { it.id }
         val likedSnapshot = likedIdsSnapshot
         scope.launch {
-            runCatching {
-                val (more, newBatch, newSession) = onNeedMoreWaveTracks(wave, sessionId, playedIds, likedSnapshot)
-                val existingIds = _state.value.queue.map { it.id }.toSet()
-                val unique = more
-                    .filter { it.id !in existingIds }
-                    .map { it.withLikedState(likedIdsSnapshot) }
-                if (unique.isNotEmpty() && !_state.value.isCollectionPlayback) {
-                    _state.value = _state.value.copy(
-                        queue = _state.value.queue + unique,
-                        batchId = newBatch ?: _state.value.batchId,
-                        radioSessionId = newSession ?: _state.value.radioSessionId
-                    )
-                    controller?.addMediaItems(unique.map { it.toMediaItem() })
+            val result = runCatching {
+                onNeedMoreWaveTracks(wave, sessionId, playedIds, likedSnapshot)
+            }
+            val (more, newBatch, newSession) = result.getOrElse { Triple(emptyList(), null, sessionId) }
+            val existingIds = _state.value.queue.map { it.id }.toSet()
+            val unique = more
+                .filter { it.id !in existingIds }
+                .map { it.withLikedState(likedIdsSnapshot) }
+            if (unique.isNotEmpty() && !_state.value.isCollectionPlayback) {
+                _state.value = _state.value.copy(
+                    queue = _state.value.queue + unique,
+                    batchId = newBatch ?: _state.value.batchId,
+                    radioSessionId = newSession ?: _state.value.radioSessionId
+                )
+                controller?.addMediaItems(unique.map { it.toMediaItem() })
+            } else if (more.isEmpty() && !_state.value.isCollectionPlayback && !isNetworkAvailable()) {
+                val hasCachedAhead = _state.value.queue
+                    .drop((_state.value.currentIndex + 1).coerceAtLeast(0))
+                    .any { cacheManager.isTrackCached(it) }
+                if (!hasCachedAhead) {
+                    val offlineUnique = cacheManager.offlineTracks.value
+                        .filter { it.id !in existingIds }
+                        .map { it.withLikedState(likedIdsSnapshot) }
+                        .shuffled()
+                    if (offlineUnique.isNotEmpty()) {
+                        _state.value = _state.value.copy(queue = _state.value.queue + offlineUnique)
+                        controller?.addMediaItems(offlineUnique.map { it.toMediaItem() })
+                    }
                 }
             }
             prefetchInFlight = false

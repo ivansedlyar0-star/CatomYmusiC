@@ -80,8 +80,12 @@ class CatomApp : Application() {
             },
             onCurrentTrackChanged = { trackId ->
                 settingsStore.setLastTrackId(trackId)
-            }
+            },
+            isNetworkAvailable = { isNetworkLikelyAvailable() },
+            onSwitchWaveToOffline = { autoPlay -> switchWaveToOfflineTracks(autoPlay) }
         )
+
+        registerWaveOfflineFallbackCallback()
 
         val initialSettings = settingsStore.state.value
         val initialSoundLab = if (initialSettings.soundLabPersist) {
@@ -102,6 +106,39 @@ class CatomApp : Application() {
             audioCacheManager.cachedTrackIds.collect { cachedIds ->
                 playbackController.updateCachedFlags(cachedIds)
             }
+        }
+    }
+
+    fun switchWaveToOfflineTracks(autoPlay: Boolean): Boolean {
+        val offline = audioCacheManager.offlineTracks.value
+        if (offline.isEmpty()) return false
+        playbackController.setQueueAndPlay(
+            tracks = offline.shuffled(),
+            startIndex = 0,
+            sourceTitleOverride = "Офлайн",
+            sourceOptionIdOverride = "collection:offline",
+            autoPlay = autoPlay
+        )
+        return true
+    }
+
+    private fun registerWaveOfflineFallbackCallback() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onLost(network: android.net.Network) {
+                    appScope.launch(Dispatchers.Main) {
+                        if (isNetworkLikelyAvailable()) return@launch
+                        val pb = playbackController.state.value
+                        val cur = pb.currentTrack ?: return@launch
+                        if (!pb.isCollectionPlayback && cur.source == com.catom.ymusic.data.api.TrackSource.YANDEX) {
+                            if (!audioCacheManager.isTrackCached(cur)) {
+                                switchWaveToOfflineTracks(autoPlay = pb.isPlaying || pb.isBuffering)
+                            }
+                        }
+                    }
+                }
+            })
         }
     }
 

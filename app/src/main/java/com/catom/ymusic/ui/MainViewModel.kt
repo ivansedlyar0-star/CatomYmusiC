@@ -90,10 +90,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         when {
             !existingToken.isNullOrBlank() -> {
+                val cachedLikes = app.audioCacheManager.loadCachedLikedTracks()
+                if (cachedLikes.isNotEmpty()) {
+                    app.playbackController.syncLikedIds(cachedLikes.map { it.id }.toSet())
+                }
                 _ui.value = MainUiState(
                     showAuthScreen = false,
                     account = existingAccount,
                     pendingWaveOptionId = lastSourceId,
+                    likedTracks = cachedLikes,
                     yandexCacheStatus = ymStatus
                 )
                 refreshAccountAndData(lastSourceId)
@@ -509,6 +514,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 android.util.Log.e("CatomWave", "playCustomWave '${wave.name}' failed: ${err.message}")
                 _ui.value = _ui.value.copy(isWaveLoading = false)
+                if (!app.isNetworkLikelyAvailable()) {
+                    app.switchWaveToOfflineTracks(autoPlay)
+                }
             }
         }
     }
@@ -612,7 +620,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 .onFailure {
-                    _ui.value.account?.uid?.let { uid -> loadLikedTracks(uid) }
+                    if (playback.value.currentTrack == null) {
+                        restorePlaybackSource(sourceIdToRestore, _ui.value.likedTracks)
+                    }
                 }
         }
     }
@@ -733,11 +743,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onFailure { err ->
                 android.util.Log.e("CatomWave", "loadWave ${preset.id} failed: ${err.message}")
-                val fallback = if (preset == WavePreset.FAVORITE) _ui.value.likedTracks.shuffled().take(40) else emptyList()
+                val cachedFavs = if (preset == WavePreset.FAVORITE) {
+                    _ui.value.likedTracks.filter { it.isCached }.shuffled().take(40)
+                } else emptyList()
                 _ui.value = _ui.value.copy(isWaveLoading = false)
-                if (fallback.isNotEmpty()) {
+                if (cachedFavs.isNotEmpty()) {
                     app.playbackController.setQueueAndPlay(
-                        tracks = fallback,
+                        tracks = cachedFavs,
                         startIndex = 0,
                         wave = preset,
                         customWave = null,
@@ -745,6 +757,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         sourceOptionIdOverride = null,
                         autoPlay = autoPlay
                     )
+                } else if (!app.isNetworkLikelyAvailable()) {
+                    app.switchWaveToOfflineTracks(autoPlay)
                 }
             }
         }
@@ -771,6 +785,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val likedIds = enriched.map { it.id }.toSet()
                 app.playbackController.syncLikedIds(likedIds)
+                app.audioCacheManager.saveCachedLikedTracks(enriched)
                 _ui.value = _ui.value.copy(
                     isLikesLoading = false,
                     likedTracks = enriched
@@ -880,6 +895,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         app.playbackController.syncLikedIds(updatedLikes.map { it.id }.toSet())
         _ui.value = _ui.value.copy(likedTracks = updatedLikes)
+        if (!app.tokenStorage.getToken().isNullOrBlank()) {
+            app.appScope.launch { app.audioCacheManager.saveCachedLikedTracks(updatedLikes) }
+        }
 
         if (track.source == TrackSource.YANDEX) {
             val uid = _ui.value.account?.uid ?: return
@@ -932,7 +950,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (bulkDownloadJob?.isActive == true) return
         val cached = app.audioCacheManager.cachedTrackIds.value
         val toDownload = tracks.filter {
-            it.source == TrackSource.YANDEX && !it.isCached && it.id !in cached
+            it.source == TrackSource.YANDEX && it.id !in cached
         }
         if (toDownload.isEmpty()) return
 

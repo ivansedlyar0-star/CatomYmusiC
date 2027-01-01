@@ -163,7 +163,7 @@ fun FavoritesScreen(
     val playbackSourceId = if (section == 0) "collection:favorites" else "collection:offline"
 
     val yandexPendingCount = remember(filtered, cachedIds) {
-        filtered.count { it.source == TrackSource.YANDEX && !it.isCached && it.id !in cachedIds }
+        filtered.count { it.source == TrackSource.YANDEX && it.id !in cachedIds }
     }
 
     Column(
@@ -543,7 +543,7 @@ private fun TrackListView(
     ) {
         itemsIndexed(tracks, key = { _, item -> "${section}_${item.id}" }) { idx, track ->
             val isCurrent = track.id == currentTrackId
-            val isCached = track.isCached || track.id in cachedIds
+            val isCached = if (track.source == TrackSource.YANDEX) track.id in cachedIds else track.isCached
             val isDownloading = track.id in downloadingIds
 
             Row(
@@ -731,7 +731,7 @@ private fun VerticalRevolverView(
                 val scale = lerp(1f, 0.78f, (dist / 2.2f).coerceIn(0f, 1f))
                 val alphaVal = lerp(1f, 0.36f, (dist / 2.2f).coerceIn(0f, 1f))
                 val isCenter = dist < 0.35f
-                val isCached = track.isCached || track.id in cachedIds
+                val isCached = if (track.source == TrackSource.YANDEX) track.id in cachedIds else track.isCached
 
                 Row(
                     modifier = Modifier
@@ -1170,7 +1170,7 @@ private fun RhythiaTileGridView(
         ) {
             itemsIndexed(tracks, key = { _, item -> "grid_${item.id}" }) { idx, track ->
                 val isCurrent = track.id == currentTrackId
-                val isCached = track.isCached || track.id in cachedIds
+                val isCached = if (track.source == TrackSource.YANDEX) track.id in cachedIds else track.isCached
                 val tileShape = RoundedCornerShape(cornerDp)
                 val borderTint = when {
                     isCurrent -> p.accent

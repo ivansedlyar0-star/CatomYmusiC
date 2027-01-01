@@ -2,19 +2,23 @@ package com.catom.ymusic.ui.haptics
 
 import android.content.Context
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
+import com.catom.ymusic.data.api.HapticStrength
 import com.catom.ymusic.data.prefs.AppSettings
+import kotlin.math.roundToInt
 
 /**
- * Tactile feedback profiles tuned for linear X-axis motors (e.g., Galaxy S22):
- * - revolverTick: sharp metallic ratchet tick on each detent while spinning the wave drum
- * - revolverLock: firmer chamber-lock click when the selected wave snaps in
- * - dockClick: classic mechanical click on the bottom navigation bar
- * - softTap: crisp minimal feedback for player transport and like toggles
+ * Adaptive tactile feedback engine:
+ * - Linear X-axis motors with HAL primitives (e.g. Galaxy S22): crisp Composition primitives,
+ *   with MAX level tuned to match the punchy alarm-wheel click.
+ * - Predefined-effect devices (e.g. newer Xiaomi/Redmi/Tecno HALs): verified EFFECT_TICK / EFFECT_CLICK.
+ * - Standard LRA / ERM motors (Tecno, Redmi, budget/mid-range): motor-adapted OneShot / Waveform
+ *   with USAGE_TOUCH attributes and fallback to View.performHapticFeedback.
  */
 class HapticsEngine(
     context: Context,
@@ -27,6 +31,32 @@ class HapticsEngine(
         context.getSystemService(Vibrator::class.java)
     }
 
+    private val hasHardwareVibrator: Boolean by lazy {
+        vibrator?.hasVibrator() == true
+    }
+
+    private val supportsTickPrimitive: Boolean by lazy {
+        hasHardwareVibrator &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            runCatching {
+                vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
+            }.getOrDefault(false)
+    }
+
+    private val supportsClickPrimitive: Boolean by lazy {
+        hasHardwareVibrator &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            runCatching {
+                vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) == true
+            }.getOrDefault(false)
+    }
+
+    private val hasAmplitudeControl: Boolean by lazy {
+        hasHardwareVibrator &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            runCatching { vibrator?.hasAmplitudeControl() == true }.getOrDefault(false)
+    }
+
     private var lastRevolverTickMs = 0L
 
     fun revolverTick(view: View? = null) {
@@ -36,87 +66,174 @@ class HapticsEngine(
         if (now - lastRevolverTickMs < 28L) return
         lastRevolverTickMs = now
 
-        val scale = (s.hapticStrength.scale * 0.72f).coerceIn(0.25f, 1f)
-        val played = tryCompose {
-            addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, scale)
-        }
-        if (!played) {
-            if (!tryPredefined(VibrationEffect.EFFECT_TICK, 9L, (140 * scale).toInt())) {
-                view?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        val isMax = s.hapticStrength == HapticStrength.MAX
+        val scale = s.hapticStrength.scale
+
+        // 1. Rich linear motor primitives (Samsung flagship, Pixel, etc.)
+        val playedPrimitive = if (isMax && supportsClickPrimitive) {
+            tryCompose {
+                addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f)
             }
+        } else if (supportsTickPrimitive) {
+            val tickScale = (scale * 0.85f).coerceIn(0.3f, 1.0f)
+            tryCompose {
+                addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, tickScale)
+            }
+        } else {
+            false
         }
+        if (playedPrimitive) return
+
+        // 2. Predefined HAL effect (only if explicitly supported on API 30+, or API 29)
+        val predefinedId = if (isMax) VibrationEffect.EFFECT_CLICK else VibrationEffect.EFFECT_TICK
+        if (tryPredefinedIfSupported(predefinedId)) return
+
+        // 3. Adaptive OneShot for Redmi / Tecno / ERM & basic LRA motors
+        val oneShotMs = if (isMax) 20L else (13L + (scale * 5f).roundToInt()).toLong()
+        val amp = if (isMax) 255 else (175 + (75 * scale).roundToInt()).coerceIn(1, 255)
+        if (tryOneShot(oneShotMs, amp)) return
+
+        view?.performHapticFeedback(
+            HapticFeedbackConstants.CLOCK_TICK,
+            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+        )
     }
 
     fun revolverLock(view: View? = null) {
         val s = settingsProvider()
         if (!s.hapticsRevolver) return
+        val isMax = s.hapticStrength == HapticStrength.MAX
         val scale = s.hapticStrength.scale
-        val played = tryCompose {
-            addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, (scale * 0.42f).coerceIn(0.2f, 1f))
-            addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, (scale * 0.92f).coerceIn(0.35f, 1f), 26)
-        }
-        if (!played) {
-            if (!tryPredefined(VibrationEffect.EFFECT_CLICK, 14L, (185 * scale).toInt())) {
-                view?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+
+        if (supportsTickPrimitive && supportsClickPrimitive) {
+            val played = tryCompose {
+                addPrimitive(
+                    VibrationEffect.Composition.PRIMITIVE_TICK,
+                    if (isMax) 0.6f else (scale * 0.45f).coerceIn(0.25f, 1f)
+                )
+                addPrimitive(
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    if (isMax) 1.0f else (scale * 0.92f).coerceIn(0.35f, 1f),
+                    24
+                )
             }
+            if (played) return
         }
+
+        val predefinedId = if (isMax) VibrationEffect.EFFECT_HEAVY_CLICK else VibrationEffect.EFFECT_CLICK
+        if (tryPredefinedIfSupported(predefinedId)) return
+
+        val oneShotMs = if (isMax) 28L else (18L + (scale * 6f).roundToInt()).toLong()
+        val amp = if (isMax) 255 else (195 + (60 * scale).roundToInt()).coerceIn(1, 255)
+        if (tryOneShot(oneShotMs, amp)) return
+
+        view?.performHapticFeedback(
+            HapticFeedbackConstants.CONTEXT_CLICK,
+            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+        )
     }
 
     fun dockClick(view: View? = null) {
         val s = settingsProvider()
         if (!s.hapticsDock) return
-        val scale = (s.hapticStrength.scale * 0.9f).coerceIn(0.3f, 1f)
-        val played = tryCompose {
-            addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, scale)
-        }
-        if (!played) {
-            if (!tryPredefined(VibrationEffect.EFFECT_CLICK, 12L, (175 * scale).toInt())) {
-                view?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        val isMax = s.hapticStrength == HapticStrength.MAX
+        val scale = s.hapticStrength.scale
+
+        if (supportsClickPrimitive) {
+            val clickScale = if (isMax) 1.0f else (scale * 0.9f).coerceIn(0.35f, 1f)
+            val played = tryCompose {
+                addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, clickScale)
             }
+            if (played) return
         }
+
+        if (tryPredefinedIfSupported(VibrationEffect.EFFECT_CLICK)) return
+
+        val oneShotMs = if (isMax) 22L else (15L + (scale * 5f).roundToInt()).toLong()
+        val amp = if (isMax) 255 else (185 + (70 * scale).roundToInt()).coerceIn(1, 255)
+        if (tryOneShot(oneShotMs, amp)) return
+
+        view?.performHapticFeedback(
+            HapticFeedbackConstants.CONTEXT_CLICK,
+            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+        )
     }
 
     fun softTap(view: View? = null) {
         val s = settingsProvider()
         if (!s.hapticsDock && !s.hapticsRevolver) return
-        val scale = (s.hapticStrength.scale * 0.6f).coerceIn(0.22f, 1f)
-        val played = tryCompose {
-            addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, scale)
-        }
-        if (!played) {
-            if (!tryPredefined(VibrationEffect.EFFECT_TICK, 8L, (130 * scale).toInt())) {
-                view?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val isMax = s.hapticStrength == HapticStrength.MAX
+        val scale = s.hapticStrength.scale
+
+        if (supportsTickPrimitive) {
+            val tapScale = if (isMax) 0.9f else (scale * 0.65f).coerceIn(0.25f, 1f)
+            val played = tryCompose {
+                addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, tapScale)
             }
+            if (played) return
         }
+
+        if (tryPredefinedIfSupported(VibrationEffect.EFFECT_TICK)) return
+
+        val oneShotMs = if (isMax) 16L else (11L + (scale * 4f).roundToInt()).toLong()
+        val amp = if (isMax) 230 else (155 + (75 * scale).roundToInt()).coerceIn(1, 255)
+        if (tryOneShot(oneShotMs, amp)) return
+
+        view?.performHapticFeedback(
+            HapticFeedbackConstants.KEYBOARD_TAP,
+            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
+        )
     }
 
     private inline fun tryCompose(block: VibrationEffect.Composition.() -> Unit): Boolean {
         val v = vibrator ?: return false
-        if (!v.hasVibrator()) return false
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        if (!hasHardwareVibrator || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         return runCatching {
             val comp = VibrationEffect.startComposition()
             comp.block()
-            v.vibrate(comp.compose())
+            vibrateWithTouchAttrs(v, comp.compose())
             true
         }.getOrDefault(false)
     }
 
-    private fun tryPredefined(effectId: Int, fallbackMs: Long, fallbackAmp: Int): Boolean {
+    private fun tryPredefinedIfSupported(effectId: Int): Boolean {
         val v = vibrator ?: return false
-        if (!v.hasVibrator()) return false
+        if (!hasHardwareVibrator || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val supported = runCatching {
+                v.areAllEffectsSupported(effectId) == Vibrator.VIBRATION_EFFECT_SUPPORT_YES
+            }.getOrDefault(false)
+            if (!supported) return false
+        }
         return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                v.vibrate(VibrationEffect.createPredefined(effectId))
+            vibrateWithTouchAttrs(v, VibrationEffect.createPredefined(effectId))
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun tryOneShot(durationMs: Long, amplitude: Int): Boolean {
+        val v = vibrator ?: return false
+        if (!hasHardwareVibrator) return false
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val amp = if (hasAmplitudeControl) amplitude.coerceIn(1, 255) else VibrationEffect.DEFAULT_AMPLITUDE
+                vibrateWithTouchAttrs(v, VibrationEffect.createOneShot(durationMs, amp))
             } else {
-                v.vibrate(
-                    VibrationEffect.createOneShot(
-                        fallbackMs,
-                        fallbackAmp.coerceIn(1, 255)
-                    )
-                )
+                @Suppress("DEPRECATION")
+                v.vibrate(durationMs)
             }
             true
         }.getOrDefault(false)
+    }
+
+    private fun vibrateWithTouchAttrs(v: Vibrator, effect: VibrationEffect) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val attrs = VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_TOUCH)
+                .build()
+            v.vibrate(effect, attrs)
+        } else {
+            v.vibrate(effect)
+        }
     }
 }

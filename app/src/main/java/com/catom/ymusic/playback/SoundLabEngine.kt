@@ -454,8 +454,12 @@ class SoundLabAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun softLimit(x: Float): Float {
-        if (abs(x) <= 0.90f) return x
-        return tanh(x.toDouble()).toFloat()
+        val threshold = 0.82f
+        val ax = abs(x)
+        if (ax <= threshold) return x
+        val headroom = 0.16f // asymptotically approaches 0.98f to avoid 16-bit/DAC clipping
+        val limited = threshold + headroom * tanh(((ax - threshold) / headroom).toDouble()).toFloat()
+        return if (x >= 0f) limited else -limited
     }
 
     private fun nextRand01(): Float {

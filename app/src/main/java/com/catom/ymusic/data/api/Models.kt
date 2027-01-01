@@ -30,7 +30,8 @@ enum class AccentPreset(val label: String, val colorHex: Long) {
 enum class HapticStrength(val label: String, val scale: Float) {
     SOFT("Мягко", 0.55f),
     MEDIUM("Средне", 0.8f),
-    CRISP("Чётко", 1.0f)
+    CRISP("Чётко", 1.0f),
+    MAX("Макс.", 1.0f)
 }
 
 enum class AudioQuality(val label: String, val maxBitrate: Int) {
