@@ -6,6 +6,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import com.catom.ymusic.data.api.HapticStrength
@@ -18,12 +19,13 @@ import kotlin.math.roundToInt
  *   with MAX level tuned to match the punchy alarm-wheel click.
  * - Predefined-effect devices (e.g. newer Xiaomi/Redmi/Tecno HALs): verified EFFECT_TICK / EFFECT_CLICK.
  * - Standard LRA / ERM motors (Tecno, Redmi, budget/mid-range): motor-adapted OneShot / Waveform
- *   with USAGE_TOUCH attributes and fallback to View.performHapticFeedback.
+ *   with adaptive VibrationAttributes (falling back to USAGE_HARDWARE_FEEDBACK when OS TOUCH is OFF).
  */
 class HapticsEngine(
     context: Context,
     private val settingsProvider: () -> AppSettings
 ) {
+    private val appContext = context.applicationContext
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         context.getSystemService(VibratorManager::class.java)?.defaultVibrator
     } else {
@@ -228,11 +230,24 @@ class HapticsEngine(
 
     private fun vibrateWithTouchAttrs(v: Vibrator, effect: VibrationEffect) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val systemTouchOn = runCatching {
+                Settings.System.getInt(
+                    appContext.contentResolver,
+                    Settings.System.HAPTIC_FEEDBACK_ENABLED,
+                    1
+                ) != 0
+            }.getOrDefault(true)
+            val usage = if (systemTouchOn) {
+                VibrationAttributes.USAGE_TOUCH
+            } else {
+                VibrationAttributes.USAGE_HARDWARE_FEEDBACK
+            }
             val attrs = VibrationAttributes.Builder()
-                .setUsage(VibrationAttributes.USAGE_TOUCH)
+                .setUsage(usage)
                 .build()
             v.vibrate(effect, attrs)
         } else {
+            @Suppress("DEPRECATION")
             v.vibrate(effect)
         }
     }

@@ -164,7 +164,7 @@
 
 **SHA-256 (`CatomYmusiC.apk`):**
 ```text
-353ffb97ebcdb5ce0dbf7c01923402173dc17c73162b7b3c90234dff7a250792
+4a236075a33fdcf23af19133ceec0d9caa9cd122d1f34b69626d3d2512d2929a
 ```
 
 ### Совместимость (включая Huawei)
